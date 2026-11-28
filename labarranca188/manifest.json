@@ -1,0 +1,9 @@
+{
+  "name": "LaBarranca188",
+  "short_name": "Barranca188",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#F5EEE1",
+  "theme_color": "#F5EEE1",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}
