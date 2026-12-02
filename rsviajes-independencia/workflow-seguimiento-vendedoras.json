@@ -1,0 +1,1695 @@
+{
+  "name": "Rs Viajes – Seguimiento por vendedoras (Centro, Periodismo, Independencia)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "17 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "e61858cd-43c8-4e64-971a-59bf7ed9ec68",
+      "name": "Cada hora",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "path": "tmp-seguimiento-c09870820968",
+        "options": {}
+      },
+      "id": "2640a3ca-3f87-4b17-9328-1bab0c14b5a8",
+      "name": "Revisar (webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        500
+      ],
+      "webhookId": "tmp-seguimiento-c09870820968"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "2O4BBoTVOs95TgWbel6e"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "5ZjBcNbDKm9Lm2fmN1dP"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "67fc5ff0-b842-47eb-96ad-0f51b33fcbca",
+      "name": "Oportunidades Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/conversations/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "startAfterDate",
+                    "value": "={{ (($response.body.conversations || []).slice(-1)[0] || {}).sort?.[0] ?? (($response.body.conversations || []).slice(-1)[0] || {}).lastMessageDate }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.conversations || []).length < 100 || ($response.body.conversations.slice(-1)[0].lastMessageDate || 0) < Date.now() - 31 * 864e5 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 40,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "locationId",
+              "value": "2O4BBoTVOs95TgWbel6e"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            },
+            {
+              "name": "sortBy",
+              "value": "last_message_date"
+            },
+            {
+              "name": "sort",
+              "value": "desc"
+            }
+          ]
+        }
+      },
+      "id": "729db323-c38b-4dc2-ac12-5fb3c2e835f6",
+      "name": "Conversaciones Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Seguimiento por vendedoras (sin mensajes automáticos):\n// · Cliente en \"Cotización <vendedora>\" cuyo último mensaje es nuestro y lleva más de 24 h sin contestar → \"Seguimiento <vendedora>\" + tarea para ella.\n// · Si ya lleva más de 7 días sin contestar → \"Revisión urgente\" (sin tarea) para que la vendedora lo revise o lo elimine.\n// · Cliente en \"Seguimiento <vendedora>\" que vuelve a escribir → regresa a \"Cotización <vendedora>\".\n// · A cualquier contacto con etiquetas seg_* se le quitan y se le saca de las automatizaciones Seg_* (hasta 250 por vuelta).\nconst AG = {\"agencia\": \"independencia\", \"pipe\": \"5ZjBcNbDKm9Lm2fmN1dP\", \"cot2seg\": {\"0363649c-2f03-4706-b22d-e9b54f231170\": \"50eebb93-bf49-45b2-abf9-4b1bf3125f76\", \"6c55e91e-f5f5-46d1-90e2-b839b0371175\": \"6de5ed7d-5a32-49ac-85da-ca512a03f8dd\", \"f2a5ce45-c356-472e-8eef-ba0aca4acfc4\": \"63df903d-1e53-4c47-b249-52ef1a0508a5\"}, \"seg2cot\": {\"50eebb93-bf49-45b2-abf9-4b1bf3125f76\": \"0363649c-2f03-4706-b22d-e9b54f231170\", \"6de5ed7d-5a32-49ac-85da-ca512a03f8dd\": \"6c55e91e-f5f5-46d1-90e2-b839b0371175\", \"63df903d-1e53-4c47-b249-52ef1a0508a5\": \"f2a5ce45-c356-472e-8eef-ba0aca4acfc4\"}, \"vendedoraPorEtapa\": {\"0363649c-2f03-4706-b22d-e9b54f231170\": \"onpgOpWLZpB8SXlIaAPu\", \"6c55e91e-f5f5-46d1-90e2-b839b0371175\": \"XeiHR5OvxfDCt40U8d2e\", \"f2a5ce45-c356-472e-8eef-ba0aca4acfc4\": null, \"50eebb93-bf49-45b2-abf9-4b1bf3125f76\": \"onpgOpWLZpB8SXlIaAPu\", \"6de5ed7d-5a32-49ac-85da-ca512a03f8dd\": \"XeiHR5OvxfDCt40U8d2e\", \"63df903d-1e53-4c47-b249-52ef1a0508a5\": null}, \"nombreEtapa\": {\"0363649c-2f03-4706-b22d-e9b54f231170\": \"Fátima\", \"6c55e91e-f5f5-46d1-90e2-b839b0371175\": \"Fryda\", \"f2a5ce45-c356-472e-8eef-ba0aca4acfc4\": \"Apoyo\", \"50eebb93-bf49-45b2-abf9-4b1bf3125f76\": \"Fátima\", \"6de5ed7d-5a32-49ac-85da-ca512a03f8dd\": \"Fryda\", \"63df903d-1e53-4c47-b249-52ef1a0508a5\": \"Apoyo\"}, \"segwf\": [\"9dc437d2-83f5-4b6f-9cc7-3275e63427ed\", \"47010699-c0ad-40bc-9ca6-8110ec81f510\", \"a1447a6d-76c5-4a0e-979b-f00761b72939\", \"830b3900-1dfc-491f-8342-b2dbbdb6d3f0\", \"2ec85fbf-8964-4167-a612-b87444daa92a\"]};\nlet dry = false;\ntry { dry = String($('Revisar (webhook)').first().json.query?.dry || '') === '1'; } catch (e) {}\nconst ahora = Date.now(), H24 = 24 * 3600e3, D7 = 7 * 864e5, D30 = 30 * 864e5;\nconst opps = $('Oportunidades Independencia').all().flatMap(i => i.json.opportunities || []);\nconst conv = {};\nfor (const c of $('Conversaciones Independencia').all().flatMap(i => i.json.conversations || []))\n  if (!conv[c.contactId] || (c.lastMessageDate || 0) > (conv[c.contactId].lastMessageDate || 0)) conv[c.contactId] = c;\nconst out = [], resumen = { agencia: AG.agencia, oportunidades: opps.length, conversaciones: Object.keys(conv).length, a_seguimiento: [], revision_urgente: [], regresan_a_cotizacion: [], quitar_etiquetas: 0, pendientes_etiquetas: 0 };\nconst fmt = (ms) => new Date(ms).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });\nconst conTags = new Set();\nfor (const o of opps) {\n  const tags = (o.contact?.tags || []).filter(t => /^seg_/.test(t));\n  if (tags.length && !conTags.has(o.contactId)) { conTags.add(o.contactId); }\n  if (o.status !== 'open') continue;\n  const c = conv[o.contactId]; if (!c) continue;\n  const nombre = o.contact?.name || o.name || 'cliente';\n  if (AG.cot2seg[o.pipelineStageId]) {\n    const tManual = Number(c.lastMessageDate || 0);   // último mensaje de la conversación (fue nuestro)\n    if (c.lastMessageDirection === 'outbound' && tManual && ahora - tManual > D7 && ahora - tManual < D30) {\n      // Más de 7 días sin respuesta: a \"Revisión urgente\" para que la vendedora lo revise o lo elimine (sin tarea)\n      resumen.revision_urgente.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]}, último mensaje ${fmt(tManual)})`);\n      out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: 'a76ac6d9-a487-4e04-8fe0-980fe7e26562' } } });\n    } else if (c.lastMessageDirection === 'outbound' && tManual && ahora - tManual > H24 && ahora - tManual <= D7) {\n      const vend = o.assignedTo || AG.vendedoraPorEtapa[o.pipelineStageId] || undefined;\n      resumen.a_seguimiento.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]}, último mensaje ${fmt(tManual)})`);\n      out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: AG.cot2seg[o.pipelineStageId] } } });\n      out.push({ json: { tipo: 'tarea', contactId: o.contactId, body: { title: `Dar seguimiento a ${nombre}`,\n        body: `La conversación con ${nombre} lleva más de 24 h sin respuesta del cliente (último mensaje nuestro: ${fmt(tManual)}). Escríbele para darle seguimiento a su cotización.`,\n        dueDate: new Date(ahora + 2 * 3600e3).toISOString(), completed: false, ...(vend ? { assignedTo: vend } : {}) } } });\n    }\n  } else if (AG.seg2cot[o.pipelineStageId] && c.lastMessageDirection === 'inbound') {\n    resumen.regresan_a_cotizacion.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]})`);\n    out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: AG.seg2cot[o.pipelineStageId] } } });\n  }\n}\nconst lote = [...conTags].slice(0, 250);\nresumen.quitar_etiquetas = lote.length; resumen.pendientes_etiquetas = conTags.size - lote.length;\nfor (const cid of lote) {\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n  for (const wf of AG.segwf) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n}\nif (dry) return [{ json: { tipo: 'resumen', ...resumen } }];\nreturn out.length ? out : [{ json: { tipo: 'resumen', ...resumen } }];"
+      },
+      "id": "a8847c06-1a88-49c6-b36b-3b07b6a43fbb",
+      "name": "Plan Independencia",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        690,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "3a170f43-cb53-4003-b7b5-c1c6ad907022",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "mover",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "mover"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "a610fc1c-bca4-4078-95b2-42f4daa5321c",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tarea",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tarea"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ab774890-8c00-4a24-94ce-f48a8a58a8d5",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "1c25515c-45db-4eca-b0e5-3beccfa7c58b",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "27297891-c9f2-4fdd-a2f4-997ad57d6379",
+      "name": "Acción Independencia",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        910,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/opportunities/{{ $json.oppId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "aec58d87-d757-4c90-a2f3-0f1b77b8c433",
+      "name": "Mover Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        -150
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tasks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "bd07eae6-fc6c-4543-be8d-03604c01aee7",
+      "name": "Tarea Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        -50
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "f02bf4a6-f36e-4bb1-adc2-a96f50a1377e",
+      "name": "Quitar etiquetas Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        50
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "55746d27-ab3f-40d2-b660-be242018ee86",
+      "name": "Sacar de Seg Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        150
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "oC2FNTV3Dc5yhLyrGvoy"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "thwp9derGg2kxfJsxuwC"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "518d61c1-dd97-4765-a2ea-679345d7f4e1",
+      "name": "Oportunidades Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        500
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/conversations/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "startAfterDate",
+                    "value": "={{ (($response.body.conversations || []).slice(-1)[0] || {}).sort?.[0] ?? (($response.body.conversations || []).slice(-1)[0] || {}).lastMessageDate }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.conversations || []).length < 100 || ($response.body.conversations.slice(-1)[0].lastMessageDate || 0) < Date.now() - 31 * 864e5 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 40,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "locationId",
+              "value": "oC2FNTV3Dc5yhLyrGvoy"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            },
+            {
+              "name": "sortBy",
+              "value": "last_message_date"
+            },
+            {
+              "name": "sort",
+              "value": "desc"
+            }
+          ]
+        }
+      },
+      "id": "6651b6dc-ba7a-4d15-b292-1823a940d830",
+      "name": "Conversaciones Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        500
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Seguimiento por vendedoras (sin mensajes automáticos):\n// · Cliente en \"Cotización <vendedora>\" cuyo último mensaje es nuestro y lleva más de 24 h sin contestar → \"Seguimiento <vendedora>\" + tarea para ella.\n// · Si ya lleva más de 7 días sin contestar → \"Revisión urgente\" (sin tarea) para que la vendedora lo revise o lo elimine.\n// · Cliente en \"Seguimiento <vendedora>\" que vuelve a escribir → regresa a \"Cotización <vendedora>\".\n// · A cualquier contacto con etiquetas seg_* se le quitan y se le saca de las automatizaciones Seg_* (hasta 250 por vuelta).\nconst AG = {\"agencia\": \"centro\", \"pipe\": \"thwp9derGg2kxfJsxuwC\", \"cot2seg\": {\"fb23c706-6f31-4867-87de-79e0fd6e9e3c\": \"5cf53436-8e48-48ed-a155-03b65133305b\", \"7ad5828d-312d-4503-a155-234e945e264f\": \"1f072115-38ef-4186-9bef-9d94851e956b\", \"716ded65-5c16-4151-a902-aeaf65024499\": \"4c2238c3-0c63-43f1-9fcd-257130a74e67\", \"620fe48a-d40f-478c-95d2-8a5b88c3dbd8\": \"fc02f225-f1fd-43e6-ae1d-8c2e2265571e\"}, \"seg2cot\": {\"5cf53436-8e48-48ed-a155-03b65133305b\": \"fb23c706-6f31-4867-87de-79e0fd6e9e3c\", \"1f072115-38ef-4186-9bef-9d94851e956b\": \"7ad5828d-312d-4503-a155-234e945e264f\", \"4c2238c3-0c63-43f1-9fcd-257130a74e67\": \"716ded65-5c16-4151-a902-aeaf65024499\", \"fc02f225-f1fd-43e6-ae1d-8c2e2265571e\": \"620fe48a-d40f-478c-95d2-8a5b88c3dbd8\"}, \"vendedoraPorEtapa\": {\"fb23c706-6f31-4867-87de-79e0fd6e9e3c\": \"rORTpSijPZ3C9KDk4eeg\", \"7ad5828d-312d-4503-a155-234e945e264f\": \"WZ6ttHwuaZ8Fsn0J29uK\", \"716ded65-5c16-4151-a902-aeaf65024499\": \"6mr00wL7JGKgh1wuA0mc\", \"620fe48a-d40f-478c-95d2-8a5b88c3dbd8\": null, \"5cf53436-8e48-48ed-a155-03b65133305b\": \"rORTpSijPZ3C9KDk4eeg\", \"1f072115-38ef-4186-9bef-9d94851e956b\": \"WZ6ttHwuaZ8Fsn0J29uK\", \"4c2238c3-0c63-43f1-9fcd-257130a74e67\": \"6mr00wL7JGKgh1wuA0mc\", \"fc02f225-f1fd-43e6-ae1d-8c2e2265571e\": null}, \"nombreEtapa\": {\"fb23c706-6f31-4867-87de-79e0fd6e9e3c\": \"Nath\", \"7ad5828d-312d-4503-a155-234e945e264f\": \"Mich\", \"716ded65-5c16-4151-a902-aeaf65024499\": \"Paulina\", \"620fe48a-d40f-478c-95d2-8a5b88c3dbd8\": \"Apoyo\", \"5cf53436-8e48-48ed-a155-03b65133305b\": \"Nath\", \"1f072115-38ef-4186-9bef-9d94851e956b\": \"Mich\", \"4c2238c3-0c63-43f1-9fcd-257130a74e67\": \"Paulina\", \"fc02f225-f1fd-43e6-ae1d-8c2e2265571e\": \"Apoyo\"}, \"segwf\": [\"f174e77c-b9d0-49bf-9d33-4f0d4c40c319\", \"29aeeeea-26f0-464f-9849-b950fd6b7922\", \"e16a19ee-6f4a-4758-bdaf-a6c45b97fa20\", \"0fee01c6-507f-4365-a4fb-e931524ec41a\", \"d649cbbc-61e8-4944-9061-2be9a5e86e59\"]};\nlet dry = false;\ntry { dry = String($('Revisar (webhook)').first().json.query?.dry || '') === '1'; } catch (e) {}\nconst ahora = Date.now(), H24 = 24 * 3600e3, D7 = 7 * 864e5, D30 = 30 * 864e5;\nconst opps = $('Oportunidades Centro').all().flatMap(i => i.json.opportunities || []);\nconst conv = {};\nfor (const c of $('Conversaciones Centro').all().flatMap(i => i.json.conversations || []))\n  if (!conv[c.contactId] || (c.lastMessageDate || 0) > (conv[c.contactId].lastMessageDate || 0)) conv[c.contactId] = c;\nconst out = [], resumen = { agencia: AG.agencia, oportunidades: opps.length, conversaciones: Object.keys(conv).length, a_seguimiento: [], revision_urgente: [], regresan_a_cotizacion: [], quitar_etiquetas: 0, pendientes_etiquetas: 0 };\nconst fmt = (ms) => new Date(ms).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });\nconst conTags = new Set();\nfor (const o of opps) {\n  const tags = (o.contact?.tags || []).filter(t => /^seg_/.test(t));\n  if (tags.length && !conTags.has(o.contactId)) { conTags.add(o.contactId); }\n  if (o.status !== 'open') continue;\n  const c = conv[o.contactId]; if (!c) continue;\n  const nombre = o.contact?.name || o.name || 'cliente';\n  if (AG.cot2seg[o.pipelineStageId]) {\n    const tManual = Number(c.lastMessageDate || 0);   // último mensaje de la conversación (fue nuestro)\n    if (c.lastMessageDirection === 'outbound' && tManual && ahora - tManual > D7 && ahora - tManual < D30) {\n      // Más de 7 días sin respuesta: a \"Revisión urgente\" para que la vendedora lo revise o lo elimine (sin tarea)\n      resumen.revision_urgente.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]}, último mensaje ${fmt(tManual)})`);\n      out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: 'c478268f-7a0e-4f71-bbfb-ef8515e5b1c1' } } });\n    } else if (c.lastMessageDirection === 'outbound' && tManual && ahora - tManual > H24 && ahora - tManual <= D7) {\n      const vend = o.assignedTo || AG.vendedoraPorEtapa[o.pipelineStageId] || undefined;\n      resumen.a_seguimiento.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]}, último mensaje ${fmt(tManual)})`);\n      out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: AG.cot2seg[o.pipelineStageId] } } });\n      out.push({ json: { tipo: 'tarea', contactId: o.contactId, body: { title: `Dar seguimiento a ${nombre}`,\n        body: `La conversación con ${nombre} lleva más de 24 h sin respuesta del cliente (último mensaje nuestro: ${fmt(tManual)}). Escríbele para darle seguimiento a su cotización.`,\n        dueDate: new Date(ahora + 2 * 3600e3).toISOString(), completed: false, ...(vend ? { assignedTo: vend } : {}) } } });\n    }\n  } else if (AG.seg2cot[o.pipelineStageId] && c.lastMessageDirection === 'inbound') {\n    resumen.regresan_a_cotizacion.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]})`);\n    out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: AG.seg2cot[o.pipelineStageId] } } });\n  }\n}\nconst lote = [...conTags].slice(0, 250);\nresumen.quitar_etiquetas = lote.length; resumen.pendientes_etiquetas = conTags.size - lote.length;\nfor (const cid of lote) {\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n  for (const wf of AG.segwf) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n}\nif (dry) return [{ json: { tipo: 'resumen', ...resumen } }];\nreturn out.length ? out : [{ json: { tipo: 'resumen', ...resumen } }];"
+      },
+      "id": "860410a3-a2a4-4513-bd41-e6d5169ba31f",
+      "name": "Plan Centro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        690,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ebd8c0a0-4a78-44f3-84d5-d5302445a157",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "mover",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "mover"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "739092a0-22f2-4d3f-be3a-54d3b7106511",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tarea",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tarea"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7854a0ca-09bd-4ac7-9074-d558369ec5e4",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9440cd3f-1ea8-4628-ad3b-198648f7f5fc",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1ee2ea29-03da-4a6c-9a1f-0613f0d34181",
+      "name": "Acción Centro",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        910,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/opportunities/{{ $json.oppId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "29869e1a-1f92-4597-b89d-7ac7a83ecf3e",
+      "name": "Mover Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        350
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tasks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "f6afba05-2782-4881-9edb-5bc6cb75f963",
+      "name": "Tarea Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        450
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "1d5922d2-1f5b-4ce6-b04a-5e85c677fb49",
+      "name": "Quitar etiquetas Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        550
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "7acf7fc6-2dd6-487b-bba0-cf1bb7630d21",
+      "name": "Sacar de Seg Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        650
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "Jf5jBydZMO0fdMeo1d4O"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "RzAjsLsppuOq0T0yiVIf"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "1062a291-d30e-47ee-9cef-4abff8f65834",
+      "name": "Oportunidades Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        1000
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/conversations/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "startAfterDate",
+                    "value": "={{ (($response.body.conversations || []).slice(-1)[0] || {}).sort?.[0] ?? (($response.body.conversations || []).slice(-1)[0] || {}).lastMessageDate }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.conversations || []).length < 100 || ($response.body.conversations.slice(-1)[0].lastMessageDate || 0) < Date.now() - 31 * 864e5 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 40,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "locationId",
+              "value": "Jf5jBydZMO0fdMeo1d4O"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            },
+            {
+              "name": "sortBy",
+              "value": "last_message_date"
+            },
+            {
+              "name": "sort",
+              "value": "desc"
+            }
+          ]
+        }
+      },
+      "id": "2bc198c2-4169-4ce2-a867-8ecd86c5bd24",
+      "name": "Conversaciones Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        470,
+        1000
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Seguimiento por vendedoras (sin mensajes automáticos):\n// · Cliente en \"Cotización <vendedora>\" cuyo último mensaje es nuestro y lleva más de 24 h sin contestar → \"Seguimiento <vendedora>\" + tarea para ella.\n// · Si ya lleva más de 7 días sin contestar → \"Revisión urgente\" (sin tarea) para que la vendedora lo revise o lo elimine.\n// · Cliente en \"Seguimiento <vendedora>\" que vuelve a escribir → regresa a \"Cotización <vendedora>\".\n// · A cualquier contacto con etiquetas seg_* se le quitan y se le saca de las automatizaciones Seg_* (hasta 250 por vuelta).\nconst AG = {\"agencia\": \"periodismo\", \"pipe\": \"RzAjsLsppuOq0T0yiVIf\", \"cot2seg\": {\"83276d19-ee51-4320-bab6-5c450bc9bd2f\": \"4eb82b91-2a06-4203-a93e-46c10acf3cd7\", \"71fc25ac-6d8e-4003-864b-db49a47b4c09\": \"64dad743-0c56-4c81-bb9a-ae01708378c2\"}, \"seg2cot\": {\"4eb82b91-2a06-4203-a93e-46c10acf3cd7\": \"83276d19-ee51-4320-bab6-5c450bc9bd2f\", \"64dad743-0c56-4c81-bb9a-ae01708378c2\": \"71fc25ac-6d8e-4003-864b-db49a47b4c09\"}, \"vendedoraPorEtapa\": {\"83276d19-ee51-4320-bab6-5c450bc9bd2f\": \"sWE6ImFb6WSL75hfteBc\", \"71fc25ac-6d8e-4003-864b-db49a47b4c09\": null, \"4eb82b91-2a06-4203-a93e-46c10acf3cd7\": \"sWE6ImFb6WSL75hfteBc\", \"64dad743-0c56-4c81-bb9a-ae01708378c2\": null}, \"nombreEtapa\": {\"83276d19-ee51-4320-bab6-5c450bc9bd2f\": \"Citlali\", \"71fc25ac-6d8e-4003-864b-db49a47b4c09\": \"Apoyo\", \"4eb82b91-2a06-4203-a93e-46c10acf3cd7\": \"Citlali\", \"64dad743-0c56-4c81-bb9a-ae01708378c2\": \"Apoyo\"}, \"segwf\": [\"ec6b7e64-4850-408f-b261-a862882e9c72\", \"01fbc392-75e6-4196-884e-6961f05ce423\", \"ef213dcd-ee75-4dbf-8737-dad6d0800a55\", \"218d298b-e791-4bf9-adbe-59fabe7c1e78\", \"1ca677cb-906f-4b4f-acb4-3b8c7e43b2d1\"]};\nlet dry = false;\ntry { dry = String($('Revisar (webhook)').first().json.query?.dry || '') === '1'; } catch (e) {}\nconst ahora = Date.now(), H24 = 24 * 3600e3, D7 = 7 * 864e5, D30 = 30 * 864e5;\nconst opps = $('Oportunidades Periodismo').all().flatMap(i => i.json.opportunities || []);\nconst conv = {};\nfor (const c of $('Conversaciones Periodismo').all().flatMap(i => i.json.conversations || []))\n  if (!conv[c.contactId] || (c.lastMessageDate || 0) > (conv[c.contactId].lastMessageDate || 0)) conv[c.contactId] = c;\nconst out = [], resumen = { agencia: AG.agencia, oportunidades: opps.length, conversaciones: Object.keys(conv).length, a_seguimiento: [], revision_urgente: [], regresan_a_cotizacion: [], quitar_etiquetas: 0, pendientes_etiquetas: 0 };\nconst fmt = (ms) => new Date(ms).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });\nconst conTags = new Set();\nfor (const o of opps) {\n  const tags = (o.contact?.tags || []).filter(t => /^seg_/.test(t));\n  if (tags.length && !conTags.has(o.contactId)) { conTags.add(o.contactId); }\n  if (o.status !== 'open') continue;\n  const c = conv[o.contactId]; if (!c) continue;\n  const nombre = o.contact?.name || o.name || 'cliente';\n  if (AG.cot2seg[o.pipelineStageId]) {\n    const tManual = Number(c.lastMessageDate || 0);   // último mensaje de la conversación (fue nuestro)\n    if (c.lastMessageDirection === 'outbound' && tManual && ahora - tManual > D7 && ahora - tManual < D30) {\n      // Más de 7 días sin respuesta: a \"Revisión urgente\" para que la vendedora lo revise o lo elimine (sin tarea)\n      resumen.revision_urgente.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]}, último mensaje ${fmt(tManual)})`);\n      out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: 'c5da5871-cc64-469c-b702-d4a02ab1b361' } } });\n    } else if (c.lastMessageDirection === 'outbound' && tManual && ahora - tManual > H24 && ahora - tManual <= D7) {\n      const vend = o.assignedTo || AG.vendedoraPorEtapa[o.pipelineStageId] || undefined;\n      resumen.a_seguimiento.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]}, último mensaje ${fmt(tManual)})`);\n      out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: AG.cot2seg[o.pipelineStageId] } } });\n      out.push({ json: { tipo: 'tarea', contactId: o.contactId, body: { title: `Dar seguimiento a ${nombre}`,\n        body: `La conversación con ${nombre} lleva más de 24 h sin respuesta del cliente (último mensaje nuestro: ${fmt(tManual)}). Escríbele para darle seguimiento a su cotización.`,\n        dueDate: new Date(ahora + 2 * 3600e3).toISOString(), completed: false, ...(vend ? { assignedTo: vend } : {}) } } });\n    }\n  } else if (AG.seg2cot[o.pipelineStageId] && c.lastMessageDirection === 'inbound') {\n    resumen.regresan_a_cotizacion.push(`${nombre} (${AG.nombreEtapa[o.pipelineStageId]})`);\n    out.push({ json: { tipo: 'mover', oppId: o.id, body: { pipelineId: AG.pipe, pipelineStageId: AG.seg2cot[o.pipelineStageId] } } });\n  }\n}\nconst lote = [...conTags].slice(0, 250);\nresumen.quitar_etiquetas = lote.length; resumen.pendientes_etiquetas = conTags.size - lote.length;\nfor (const cid of lote) {\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n  for (const wf of AG.segwf) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n}\nif (dry) return [{ json: { tipo: 'resumen', ...resumen } }];\nreturn out.length ? out : [{ json: { tipo: 'resumen', ...resumen } }];"
+      },
+      "id": "3fa7582e-52a3-4d0b-890d-791015e03fe8",
+      "name": "Plan Periodismo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        690,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ec134dcd-17b4-47d4-b6a4-ba2ceca90700",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "mover",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "mover"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "0163039c-c828-4a0a-a978-77c486b1be98",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tarea",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tarea"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "998d009a-5e2b-4223-b090-37c46044356a",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "40a63316-1f84-475a-a57d-3eeb95893a75",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e4574652-e69d-406c-8ada-87202a152854",
+      "name": "Acción Periodismo",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        910,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/opportunities/{{ $json.oppId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "46dae714-22ca-4497-937c-76be7df725c6",
+      "name": "Mover Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        850
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tasks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "a33f16e7-7962-4150-ac14-e60e6217f97a",
+      "name": "Tarea Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        950
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "287cbd7b-a5ef-4436-997d-8e787dbd1fda",
+      "name": "Quitar etiquetas Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        1050
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "de77eef1-5317-4010-befc-3e9a83c181e4",
+      "name": "Sacar de Seg Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1130,
+        1150
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "Oportunidades Independencia": {
+      "main": [
+        [
+          {
+            "node": "Conversaciones Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversaciones Independencia": {
+      "main": [
+        [
+          {
+            "node": "Plan Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Independencia": {
+      "main": [
+        [
+          {
+            "node": "Acción Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Independencia": {
+      "main": [
+        [
+          {
+            "node": "Mover Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tarea Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sacar de Seg Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oportunidades Centro": {
+      "main": [
+        [
+          {
+            "node": "Conversaciones Centro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversaciones Centro": {
+      "main": [
+        [
+          {
+            "node": "Plan Centro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Centro": {
+      "main": [
+        [
+          {
+            "node": "Acción Centro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Centro": {
+      "main": [
+        [
+          {
+            "node": "Mover Centro",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tarea Centro",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Centro",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sacar de Seg Centro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oportunidades Periodismo": {
+      "main": [
+        [
+          {
+            "node": "Conversaciones Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conversaciones Periodismo": {
+      "main": [
+        [
+          {
+            "node": "Plan Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Periodismo": {
+      "main": [
+        [
+          {
+            "node": "Acción Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Periodismo": {
+      "main": [
+        [
+          {
+            "node": "Mover Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tarea Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sacar de Seg Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada hora": {
+      "main": [
+        [
+          {
+            "node": "Oportunidades Independencia",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Centro",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revisar (webhook)": {
+      "main": [
+        [
+          {
+            "node": "Oportunidades Independencia",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Centro",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Mexico_City",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  }
+}

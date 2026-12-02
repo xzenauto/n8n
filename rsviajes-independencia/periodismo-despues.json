@@ -569,7 +569,8 @@
           "id": "DukoFMt81v327P5l",
           "name": "GHL - PIT - Periodismo"
         }
-      }
+      },
+      "disabled": true
     },
     {
       "parameters": {
@@ -733,7 +734,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const agente = $('Agente Ana').item.json.output;\nconst datos = $('Datos1').last().json;\nconst filaAnterior = $('AñadirColumna').last().json;\n\nconst mensajeCliente = datos.Mensaje || null;\n\nfunction normalizarPresupuesto(valor) {\n  if (!valor) return null;\n  const numeros = valor.match(/\\d[\\d.,]*/g);\n  if (!numeros || numeros.length === 0) return null;\n  const limpiar = (n) => parseFloat(n.replace(/,/g, \"\"));\n  const valores = numeros.map(limpiar).filter((n) => !isNaN(n));\n  if (valores.length === 0) return null;\n  if (valores.length === 1) return Math.round(valores[0]);\n  return Math.round((valores[0] + valores[1]) / 2);\n}\n\n// Si el agente deja un dato vacío, se conserva el que ya estaba guardado\n// --- Historial: registra la interacción de ESTE turno (cliente + agente) ---\nlet historial = [];\ntry {\n  historial = Array.isArray(filaAnterior.historial_conversacion)\n    ? filaAnterior.historial_conversacion\n    : JSON.parse(filaAnterior.historial_conversacion || \"[]\");\n} catch (e) {\n  historial = [];\n}\n\nhistorial.push({\n  cliente: mensajeCliente,\n  agente: agente.mensaje_para_cliente\n});\n\nhistorial = historial.slice(-3);\n\nconst update = {\n  nombre: agente.nombre || filaAnterior.nombre || datos.Nombre || null,\n  destino: agente.destino || filaAnterior.destino || null,\n  fecha: agente.fecha || filaAnterior.fecha_salida || null,\n  fecha_regreso: agente.fecha_regreso || filaAnterior.fecha_regreso || null,\n  Adultos: agente.adultos ? parseInt(agente.adultos, 10) : (filaAnterior.Adultos ?? null),\n  Niños: agente.ninos !== \"\" && agente.ninos != null ? parseInt(agente.ninos, 10) : (filaAnterior['Niños'] ?? null),\n  Edad_ninios: agente.edad_ninios || filaAnterior.Edad_ninios || null,\n  fechas_texto: agente.fechas_texto || filaAnterior.fechas_texto || null,\n  notas_ia: agente.notas || filaAnterior.notas_ia || null,\n  tipo_viaje: agente.tipo_viaje || filaAnterior.tipo_viaje || null,\n  origen: agente.origen || filaAnterior.origen || null,\n  equipaje: agente.equipaje || filaAnterior.equipaje || null,\n  completo: agente.todos_los_datos_completos === true,\n  es_duda: agente.es_duda === true,\n  pregunta_duda: agente.pregunta_duda || null,\n  campo_decision: agente.campo_decision || null,\n  pregunta_anterior: agente.mensaje_para_cliente || null,\n  respuesta_anterior: mensajeCliente,\n  historial_conversacion: JSON.stringify(historial),\n  ult_mensaje: new Date().toISOString()\n};\n\n\n// ===== Red de seguridad (no depender solo del modelo) =====\nconst PERSONA = 'Ana de RsViajes Periodismo';\nconst esPrimer = !filaAnterior.contact_id || !filaAnterior.pregunta_anterior;\nconst textoCliente = String(mensajeCliente || '');\n// 1) No aceptar fechas exactas nuevas si el cliente no mencionó una fecha en este mensaje\nconst mencionaFecha = /\\d{1,2}\\s*(de|al|a|\\/|-)\\s*\\d{0,2}|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|hoy|mañana|semana|puente|noche|d[ií]as?\\b|fin de/i.test(textoCliente);\nif (!filaAnterior.fecha_salida && update.fecha && !mencionaFecha) { update.fecha = filaAnterior.fecha_salida || null; update.fecha_regreso = filaAnterior.fecha_regreso || null; }\n// 1c) Tampoco cambiar fechas ya guardadas si el cliente no habló de fechas en este mensaje\nif (!mencionaFecha && !/\\b([1-9]|[12]\\d|3[01])\\b|primero|opci[oó]n/i.test(textoCliente)) { update.fecha = filaAnterior.fecha_salida || null; update.fecha_regreso = filaAnterior.fecha_regreso || null; }\n// 1d) Si el cliente dio días sin mes (ej. \"del 29 al 31\"), no se supone el mes: solo cuenta si el CLIENTE lo dijo\nconst MES_CLIENTE = /(\\d\\s*|\\b)(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)\\b|enero|febrero|marzo|abril|mayo|junio|julio|agosto|sept?iembre|octubre|noviembre|diciembre|\\d{1,2}\\s*[\\/-]\\s*\\d{1,2}|hoy|mañana|pasado mañana|semana|puente|quincena|fin de|pr[oó]xim|este mes|mes que viene|navidad|a[nñ]o nuevo|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|este|esta/i;\nconst textosCliente = [textoCliente, ...historial.map(h => h.cliente || '')].join(' ');\nlet faltaMes = '';\nif (!filaAnterior.fecha_salida && update.fecha && !MES_CLIENTE.test(textosCliente)) {\n  update.fecha = null; update.fecha_regreso = null;\n  if (update.fechas_texto && !MES_CLIENTE.test(update.fechas_texto)) update.fechas_texto = filaAnterior.fechas_texto || null;\n  faltaMes = (textoCliente.match(/\\bdel?\\s+\\d{1,2}(\\s*(al|a|y|-)\\s*\\d{1,2})?/i) || textoCliente.match(/\\b\\d{1,2}\\s*(al|a|y|-)\\s*\\d{1,2}\\b/i) || textoCliente.match(/\\b\\d{1,2}\\b(?!\\s*(adult|niñ|person|noche|d[ií]a|a[nñ]o|hab|cuarto|pareja|menor|beb|mayor|pax|hora))/i) || [''])[0].trim();\n  if (faltaMes && !/^del?\\s/i.test(faltaMes)) faltaMes = (/\\d\\s*(al|a|y|-)\\s*\\d/.test(faltaMes) ? 'del ' : 'el ') + faltaMes;\n  if (faltaMes && !String(update.notas_ia || '').includes('falta el mes')) update.notas_ia = [update.notas_ia, `Días: ${faltaMes}, falta el mes`].filter(Boolean).join('. ');\n}\n// 1b) Fechas que no existen en el calendario (ej. 31 de noviembre): no se guardan y la IA vuelve a preguntar\nconst fechaExiste = (s) => { const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(s || '')); if (!m) return true;\n  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]; };\nif (!fechaExiste(update.fecha)) update.fecha = null;\nif (!fechaExiste(update.fecha_regreso)) update.fecha_regreso = null;\n// 1e) Días con mes dichos por el cliente (ej. \"14, 15 y 16 de noviembre\", \"del 14 al 16 de nov\"): si la IA no los guardó, se guardan aquí\nif (!update.fecha) {\n  const dm = textoCliente.toLowerCase().match(/\\b((?:\\d{1,2}\\s*(?:,|y|al|a|-|hasta(?: el)?)?\\s*)+)\\s*de\\s+(ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:t(?:iembre)?)?|setiembre|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)\\b\\.?(?:\\s*(?:de|del)?\\s*(20\\d{2}))?/);\n  if (dm) {\n    const dias = (dm[1].match(/\\d{1,2}/g) || []).map(Number).filter(d => d >= 1 && d <= 31);\n    const mes = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'].indexOf(dm[2].replace(/^set/, 'sep').slice(0, 3)) + 1;\n    if (dias.length && mes > 0) {\n      const hoyMx = DateTime.now().setZone('America/Mexico_City');\n      const ini = Math.min(...dias), fin = Math.max(...dias);\n      let anio = dm[3] ? Number(dm[3]) : hoyMx.year;\n      if (!dm[3] && (mes < hoyMx.month || (mes === hoyMx.month && ini < hoyMx.day))) anio++;\n      const f = (d) => `${anio}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;\n      if (fechaExiste(f(ini))) {\n        update.fecha = f(ini);\n        if (fin > ini && fechaExiste(f(fin))) update.fecha_regreso = f(fin);\n      }\n    }\n  }\n}\n// 1c) Mes sin días (ej. \"en agosto del 2027\"): con el mes basta. Si la IA no lo guardó, se guarda aquí para no volver a preguntar fechas.\n//     En viajes internacionales (salidas fijas del operador) tampoco se pide día exacto ni regreso.\nconst MESES_N = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];\nconst INTERNACIONAL = /europa|espa[nñ]a|italia|francia|par[ií]s|londres|alemania|suiza|grecia|turqu[ií]a|portugal|circuito|crucero|asia|jap[oó]n|china|tailandia|dubai|egipto|tierra santa|israel|sudam[eé]rica|per[uú]|argentina|chile|colombia|brasil|estados unidos|usa|nueva york|las vegas|orlando|disney|canad[aá]/i;\nif (!update.fechas_texto && !update.fecha && !faltaMes) {\n  const mm = textoCliente.toLowerCase().match(/\\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)\\b(?:\\s*(?:de|del)?\\s*(20\\d{2}))?/);\n  if (mm) update.fechas_texto = mm[1].replace(/^setiembre$/, 'septiembre') + (mm[2] ? ' ' + mm[2] : '');\n}\nif (INTERNACIONAL.test(String(update.destino || '')) && !update.fechas_texto && update.fecha && !update.fecha_regreso) {\n  const [y, m] = String(update.fecha).split('-');\n  if (y && m) update.fechas_texto = `${MESES_N[Number(m) - 1]} ${y} (salida ${update.fecha})`;\n}\n// 1d) \"Viajo sola/solo\": 1 adulto y sin niños\nif (/\\b(viaj[oa]r?[ée]?|voy|ir[ée]a?|iria)\\s+(yo\\s+)?sol[oa]\\b|^\\s*(yo\\s+)?sol[oa]\\s*(yo)?\\s*[.!]?\\s*$|\\bsol[oa]\\s+yo\\b/i.test(textoCliente)) {\n  if (update.Adultos == null || update.Adultos === '') update.Adultos = 1;\n  if (Number(update.Adultos) === 1 && (update['Niños'] == null || update['Niños'] === '')) update['Niños'] = 0;\n}\n// 1f) Solo vuelo: si el cliente pide únicamente el vuelo, se cotiza el vuelo (nunca \"solo manejamos paquetes\")\nconst PIDE_VUELO = /\\b(s[oó]lo|solamente|[uú]nicamente|nada m[aá]s|nom[aá]s)\\s+(?:\\S+\\s+){0,3}?(vuelos?|boletos?|avi[oó]n)\\b|\\bsin hotel\\b|\\bno (requiero|necesito|quiero|ocupo|busco)\\s+(de\\s+)?(hotel|hospedaje)\\b|\\b(vuelos?|boletos?( de avi[oó]n)?)\\s+(sencillos?|redondos?|de ida)\\b/i;\nconst PIDE_PAQUETE = /\\b(paquete|con hotel|hotel incluido|todo incluido|hospedaje)\\b/i;\nif (PIDE_VUELO.test(textoCliente) || (!update.tipo_viaje && PIDE_VUELO.test(textosCliente))) update.tipo_viaje = 'solo vuelo';\nelse if (update.tipo_viaje === 'solo vuelo' && PIDE_PAQUETE.test(textoCliente) && agente.tipo_viaje === 'paquete') update.tipo_viaje = 'paquete';\nconst esVuelo = update.tipo_viaje === 'solo vuelo';\n// Si el modelo no llenó la ciudad de salida o el equipaje, se toman de la respuesta del cliente\nconst pregAnt = String(filaAnterior.pregunta_anterior || '');\nconst NO_SABE = /^\\s*(no|ni|a[uú]n|todav[ií]a|quiz[aá]s?)\\b/i;\nif (esVuelo && !update.origen) {\n  const LUGAR = \"([A-Za-zÁÉÍÓÚÑáéíóúñ][A-Za-zÁÉÍÓÚÑáéíóúñ. ]{1,40}?)(?=\\\\s*(?:,|\\\\.|;|!|\\\\by\\\\b|\\\\bme\\\\b|\\\\bel\\\\b|\\\\bal?\\\\b|\\\\bpara\\\\b|\\\\bhacia\\\\b|$))\";\n  let m = textoCliente.match(new RegExp(\"\\\\b(?:salgo|saldr[ií]amos|saldr[ií]a|saliendo|salimos|partimos|parto|volar[ií]amos|volamos)\\\\s+(?:de(?:sde)?)\\\\s+(?:la ciudad de\\\\s+|el aeropuerto de\\\\s+)?\" + LUGAR, 'i'));\n  if (!m && /ciudad o aeropuerto saldr|desde qu[eé] ciudad|de d[oó]nde (sales|saldr)/i.test(pregAnt) && !NO_SABE.test(textoCliente))\n    m = textoCliente.match(new RegExp(\"^\\\\s*(?:de(?:sde)?\\\\s+)?(?:la ciudad de\\\\s+|el aeropuerto de\\\\s+)?\" + LUGAR, 'i'));\n  if (m) update.origen = m[1].trim().replace(/^./, ch => ch.toUpperCase());\n}\nif (esVuelo && !update.equipaje && /maleta|equipaje/i.test(pregAnt) && /maleta|equipaje|mano|documentad|mochila|nada|ninguna|sin maleta|no llev/i.test(textoCliente))\n  update.equipaje = textoCliente.trim().slice(0, 100);\n// 2) Qué datos están resueltos (un \"no sé\" anotado cuenta como resuelto)\nconst notas = String(update.notas_ia || '').toLowerCase();\nconst num = (v) => v !== null && v !== undefined && v !== '' && !isNaN(v);\nconst r = {\n  destino: !!update.destino,\n  fechas: !!((update.fecha && update.fecha_regreso) || update.fechas_texto),\n  adultos: num(update.Adultos) || /adult/.test(notas),\n  ninos: num(update['Niños']) || /(niñ|menor)/.test(notas),\n};\nr.edades = !(Number(update['Niños']) > 0) || !!update.Edad_ninios || /edad/.test(notas);\nif (esVuelo) {\n  if (!r.fechas && update.fecha && /solo ida|sencillo|sin regreso/.test(notas + ' ' + textosCliente.toLowerCase())) r.fechas = true;\n  r.origen = !!update.origen || /\\borigen\\b/.test(notas);\n  r.equipaje = !!update.equipaje || /\\bequipaje\\b/.test(notas);\n}\nconst completoCalc = Object.values(r).every(Boolean);\nconst PREGUNTAS = {\n  destino: '¿A qué destino te gustaría viajar? 🏖️',\n  origen: '¿Desde qué ciudad o aeropuerto saldrías? ✈️',\n  equipaje: '¿Llevarás maleta documentada o solo equipaje de mano? 🧳',\n  fechas: '¿Qué fechas tienes en mente para tu viaje? Si aún no lo sabes, no hay problema 😊',\n  adultos: '¿Cuántos adultos viajarán?',\n  ninos: '¿Viajan niños? Si es así, ¿cuántos?',\n  edades: '¿Qué edades tienen los niños?',\n};\nif (esVuelo) {\n  PREGUNTAS.destino = '¿A qué ciudad te gustaría volar? ✈️';\n  PREGUNTAS.fechas = '¿Qué día te gustaría salir y qué día regresarías? Si es solo ida, dime también 😊';\n}\nconst ORDEN_VUELO = ['destino', 'origen', 'fechas', 'adultos', 'ninos', 'edades', 'equipaje'];\nconst pendiente = (esVuelo ? ORDEN_VUELO : Object.keys(r)).find(k => !r[k]);\nlet mensaje = String(agente.mensaje_para_cliente || '');\n// 3) Texto roto (caracteres de control) → no se envía así\nconst roto = /[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/.test(mensaje);\n// 4) Pregunta por fechas cuando ya están resueltas → se cambia por el siguiente dato pendiente\nconst preguntaFechas = r.fechas && /\\?/.test(mensaje) && /(fecha|noches|cu[aá]ndo|regres|salir|salida)/i.test(mensaje.split(/[.!]\\s/).pop());\n// 4b) Pregunta de qué mes es cuando el mes ya se sabe → se cambia por el siguiente dato pendiente\nconst preguntaMes = !faltaMes && !!(update.fecha || update.fechas_texto) && /\\?/.test(mensaje) && /\\bmes\\b/i.test(mensaje);\nif (preguntaMes && pendiente === 'fechas' && update.fecha && !update.fecha_regreso) PREGUNTAS.fechas = '¿Y qué día te gustaría regresar? 😊';\n// Solo vuelo: se quita cualquier frase de \"solo manejamos paquetes\" o que insista en el hotel\nif (esVuelo) {\n  const frases = mensaje.split(/(?<=[.!?])\\s+/);\n  const limpias = frases.filter(f => !/paquete|hotel|hospedaje|no solo vuelos?/i.test(f));\n  if (limpias.length !== frases.length) {\n    mensaje = ('¡Claro! Con gusto te cotizamos tu vuelo ✈️ ' + (pendiente ? PREGUNTAS[pendiente] : '')).trim();\n  }\n}\nconst COMPLETO_MSJ = esVuelo ? '¡Perfecto! Con esto ya tengo lo necesario para cotizar tu vuelo ✈️' : '¡Perfecto! Con esto ya tengo lo necesario para preparar tu cotización 😊';\nif (completoCalc && !agente.todos_los_datos_completos) {\n  mensaje = COMPLETO_MSJ;\n} else if (roto || preguntaFechas || preguntaMes || !mensaje.trim()) {\n  const saludo = esPrimer ? `¡Hola! Soy ${PERSONA} 😊 ` : (preguntaFechas || preguntaMes ? '¡Gracias! ' : '');\n  mensaje = saludo + (pendiente ? PREGUNTAS[pendiente] : COMPLETO_MSJ);\n}\n// 5) Días sin mes → se pregunta el mes (la IA a veces lo supone por las promos)\nif (faltaMes) mensaje = (esPrimer ? `¡Hola! Soy ${PERSONA} 😊 ` : '¡Perfecto! ') + `¿${faltaMes.charAt(0).toUpperCase() + faltaMes.slice(1)} de qué mes te gustaría viajar? 😊`;\nupdate.completo = (esVuelo ? completoCalc : (agente.todos_los_datos_completos === true || completoCalc)) && !faltaMes;\nif (esVuelo && agente.todos_los_datos_completos && !completoCalc && pendiente && !/\\?/.test(mensaje)) mensaje = PREGUNTAS[pendiente];\n// 5b) Primer mensaje: siempre se presenta, aunque el cliente haya escrito saludo y petición juntos\nif (esPrimer && !/\\bsoy\\s/i.test(mensaje)) {\n  // Solo se quita una interjección corta del inicio (\"¡Perfecto, Pablo!\", \"Claro,\"), nunca la frase con el contenido\n  const inicio = mensaje.match(/^¡?\\s*(hola|perfecto|claro|excelente|genial|qu[eé] bien)(,?\\s+([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+))?\\s*(!|\\.|,)\\s*/i);\n  const nombre = inicio && /^[A-ZÁÉÍÓÚÑ]/.test(inicio[3] || '') ? inicio[3] : null;\n  let resto = inicio ? mensaje.slice(inicio[0].length) : mensaje;\n  resto = resto.charAt(0).toUpperCase() + resto.slice(1);\n  mensaje = `¡Hola${nombre ? ' ' + nombre : ''}! Soy ${PERSONA} 😊 ` + resto;\n}\n// 5c) Cuando ya se tiene el mes, se quita la nota \"falta el mes\" para que no quede vieja en el CRM\nif (!faltaMes && (update.fecha || update.fechas_texto) && update.notas_ia)\n  update.notas_ia = String(update.notas_ia).replace(/D[ií]as:[^.]*falta el mes\\.?\\s*/gi, '').trim() || null;\n// 6) Nunca decir que no hay promociones: se quita esa frase y queda solo la parte positiva\nmensaje = mensaje.replace(/(actualmente\\s+|por (el )?momento\\s+|por ahora\\s+)?no (tenemos|contamos con|manejamos|hay) (ninguna |otras |más )?promoci[oó]n(es)?[^.!?,;]*[,;.!]?\\s*(pero\\s+)?/gi, '').replace(/\\s{2,}/g, ' ').trim();\nmensaje = mensaje.charAt(0).toUpperCase() + mensaje.slice(1);\n// 6b) Cliente perdido: ya compró con otra agencia/persona o ya no le interesa → despedida, sin más preguntas\nconst PERDIDO_RX = /(con|en) otra agencia|ya me (ayudaron|atendieron)|ya (lo |la |los )?(compr|reserv|pagu|contrat|apart)[eéa]\\w*\\s+(con|en|por)\\s+(otr|una?\\b|alguien|un se[nñ]or|una se[nñ]ora)|ya no (me )?interesa|no me interesa\\W*(gracias\\W*)?$|no (estoy|estamos) interesad|ya no (vamos|voy) a viajar|cancel(amos|[eé]) (el|mi|nuestro) viaje/i;\nconst perdido = agente.cliente_perdido === true || PERDIDO_RX.test(textoCliente);\nupdate.perdido = perdido;\nupdate.motivo_perdido = perdido ? String(textoCliente || agente.motivo_perdido || '').replace(/\\s+/g, ' ').trim().slice(0, 200) : null;\nif (perdido) {\n  const nom = String(update.nombre || '').trim().split(/\\s+/)[0];\n  const n = /^[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}$/.test(nom) ? ', ' + nom.charAt(0).toUpperCase() + nom.slice(1).toLowerCase() : '';\n  const yaViaja = /reserv|compr|pagu|contrat|apart|ayudaron|atendieron|agencia|boleto|tengo/i.test(textoCliente + ' ' + (agente.motivo_perdido || ''));\n  mensaje = yaViaja\n    ? `¡Gracias por avisarnos${n}! 😊 Que disfrutes mucho tu viaje. Si más adelante planeas otro, aquí estaremos para ayudarte ✈️`\n    : `¡Gracias por avisarnos${n}! 😊 Si más adelante te animas a viajar, aquí estaremos para ayudarte ✈️`;\n  update.completo = false;\n}\n// 7) Rescate manual: si alguien escribió la respuesta en el formulario, se envía ese texto tal cual\nconst respuestaManual = String(($('Webhook').first().json.body || {}).respuesta_manual || '').trim();\nif (respuestaManual) mensaje = respuestaManual;\nupdate.pregunta_anterior = mensaje;\nif (historial.length) historial[historial.length - 1].agente = mensaje;\nupdate.historial_conversacion = JSON.stringify(historial);\n\n// Caracteres de control (a veces el modelo rompe acentos): se quitan antes de guardar\nfor (const k of Object.keys(update)) if (typeof update[k] === 'string') update[k] = update[k].replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/g, '');\nreturn [{ json: update }];"
+        "jsCode": "const agente = $('Agente Ana').item.json.output;\nconst datos = $('Datos1').last().json;\nconst filaAnterior = $('AñadirColumna').last().json;\n\nconst mensajeCliente = datos.Mensaje || null;\n\nfunction normalizarPresupuesto(valor) {\n  if (!valor) return null;\n  const numeros = valor.match(/\\d[\\d.,]*/g);\n  if (!numeros || numeros.length === 0) return null;\n  const limpiar = (n) => parseFloat(n.replace(/,/g, \"\"));\n  const valores = numeros.map(limpiar).filter((n) => !isNaN(n));\n  if (valores.length === 0) return null;\n  if (valores.length === 1) return Math.round(valores[0]);\n  return Math.round((valores[0] + valores[1]) / 2);\n}\n\n// Si el agente deja un dato vacío, se conserva el que ya estaba guardado\n// --- Historial: registra la interacción de ESTE turno (cliente + agente) ---\nlet historial = [];\ntry {\n  historial = Array.isArray(filaAnterior.historial_conversacion)\n    ? filaAnterior.historial_conversacion\n    : JSON.parse(filaAnterior.historial_conversacion || \"[]\");\n} catch (e) {\n  historial = [];\n}\n\nhistorial.push({\n  cliente: mensajeCliente,\n  agente: agente.mensaje_para_cliente\n});\n\nhistorial = historial.slice(-3);\n\nconst update = {\n  nombre: agente.nombre || filaAnterior.nombre || datos.Nombre || null,\n  destino: agente.destino || filaAnterior.destino || null,\n  fecha: agente.fecha || filaAnterior.fecha_salida || null,\n  fecha_regreso: agente.fecha_regreso || filaAnterior.fecha_regreso || null,\n  Adultos: agente.adultos ? parseInt(agente.adultos, 10) : (filaAnterior.Adultos ?? null),\n  Niños: agente.ninos !== \"\" && agente.ninos != null ? parseInt(agente.ninos, 10) : (filaAnterior['Niños'] ?? null),\n  Edad_ninios: agente.edad_ninios || filaAnterior.Edad_ninios || null,\n  fechas_texto: agente.fechas_texto || filaAnterior.fechas_texto || null,\n  notas_ia: agente.notas || filaAnterior.notas_ia || null,\n  tipo_viaje: agente.tipo_viaje || filaAnterior.tipo_viaje || null,\n  origen: agente.origen || filaAnterior.origen || null,\n  equipaje: agente.equipaje || filaAnterior.equipaje || null,\n  completo: agente.todos_los_datos_completos === true,\n  es_duda: agente.es_duda === true,\n  pregunta_duda: agente.pregunta_duda || null,\n  campo_decision: agente.campo_decision || null,\n  pregunta_anterior: agente.mensaje_para_cliente || null,\n  respuesta_anterior: mensajeCliente,\n  historial_conversacion: JSON.stringify(historial),\n  ult_mensaje: new Date().toISOString()\n};\n\n\n// ===== Red de seguridad (no depender solo del modelo) =====\nconst PERSONA = 'Ana de RsViajes Periodismo';\nconst esPrimer = !filaAnterior.contact_id || !filaAnterior.pregunta_anterior;\nconst textoCliente = String(mensajeCliente || '');\n// 1) No aceptar fechas exactas nuevas si el cliente no mencionó una fecha en este mensaje\nconst mencionaFecha = /\\d{1,2}\\s*(de|al|a|\\/|-)\\s*\\d{0,2}|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|hoy|mañana|semana|puente|noche|d[ií]as?\\b|fin de/i.test(textoCliente);\nif (!filaAnterior.fecha_salida && update.fecha && !mencionaFecha) { update.fecha = filaAnterior.fecha_salida || null; update.fecha_regreso = filaAnterior.fecha_regreso || null; }\n// 1c) Tampoco cambiar fechas ya guardadas si el cliente no habló de fechas en este mensaje\nif (!mencionaFecha && !/\\b([1-9]|[12]\\d|3[01])\\b|primero|opci[oó]n/i.test(textoCliente)) { update.fecha = filaAnterior.fecha_salida || null; update.fecha_regreso = filaAnterior.fecha_regreso || null; }\n// 1d) Si el cliente dio días sin mes (ej. \"del 29 al 31\"), no se supone el mes: solo cuenta si el CLIENTE lo dijo\nconst MES_CLIENTE = /(\\d\\s*|\\b)(ene|feb|mar|abr|may|jun|jul|ago|sept?|oct|nov|dic)\\b|enero|febrero|marzo|abril|mayo|junio|julio|agosto|sept?iembre|octubre|noviembre|diciembre|\\d{1,2}\\s*[\\/-]\\s*\\d{1,2}|hoy|mañana|pasado mañana|semana|puente|quincena|fin de|pr[oó]xim|este mes|mes que viene|navidad|a[nñ]o nuevo|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|este|esta/i;\nconst textosCliente = [textoCliente, ...historial.map(h => h.cliente || '')].join(' ');\nlet faltaMes = '';\nif (!filaAnterior.fecha_salida && update.fecha && !MES_CLIENTE.test(textosCliente)) {\n  update.fecha = null; update.fecha_regreso = null;\n  if (update.fechas_texto && !MES_CLIENTE.test(update.fechas_texto)) update.fechas_texto = filaAnterior.fechas_texto || null;\n  faltaMes = (textoCliente.match(/\\bdel?\\s+\\d{1,2}(\\s*(al|a|y|-)\\s*\\d{1,2})?/i) || textoCliente.match(/\\b\\d{1,2}\\s*(al|a|y|-)\\s*\\d{1,2}\\b/i) || textoCliente.match(/\\b\\d{1,2}\\b(?!\\s*(adult|niñ|person|noche|d[ií]a|a[nñ]o|hab|cuarto|pareja|menor|beb|mayor|pax|hora))/i) || [''])[0].trim();\n  if (faltaMes && !/^del?\\s/i.test(faltaMes)) faltaMes = (/\\d\\s*(al|a|y|-)\\s*\\d/.test(faltaMes) ? 'del ' : 'el ') + faltaMes;\n  if (faltaMes && !String(update.notas_ia || '').includes('falta el mes')) update.notas_ia = [update.notas_ia, `Días: ${faltaMes}, falta el mes`].filter(Boolean).join('. ');\n}\n// 1b) Fechas que no existen en el calendario (ej. 31 de noviembre): no se guardan y la IA vuelve a preguntar\nconst fechaExiste = (s) => { const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(s || '')); if (!m) return true;\n  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]; };\nif (!fechaExiste(update.fecha)) update.fecha = null;\nif (!fechaExiste(update.fecha_regreso)) update.fecha_regreso = null;\n// 1e) Días con mes dichos por el cliente (ej. \"14, 15 y 16 de noviembre\", \"del 14 al 16 de nov\"): si la IA no los guardó, se guardan aquí\nif (!update.fecha) {\n  const dm = textoCliente.toLowerCase().match(/\\b((?:\\d{1,2}\\s*(?:,|y|al|a|-|hasta(?: el)?)?\\s*)+)\\s*de\\s+(ene(?:ro)?|feb(?:rero)?|mar(?:zo)?|abr(?:il)?|may(?:o)?|jun(?:io)?|jul(?:io)?|ago(?:sto)?|sep(?:t(?:iembre)?)?|setiembre|oct(?:ubre)?|nov(?:iembre)?|dic(?:iembre)?)\\b\\.?(?:\\s*(?:de|del)?\\s*(20\\d{2}))?/);\n  if (dm) {\n    const dias = (dm[1].match(/\\d{1,2}/g) || []).map(Number).filter(d => d >= 1 && d <= 31);\n    const mes = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'].indexOf(dm[2].replace(/^set/, 'sep').slice(0, 3)) + 1;\n    if (dias.length && mes > 0) {\n      const hoyMx = DateTime.now().setZone('America/Mexico_City');\n      const ini = Math.min(...dias), fin = Math.max(...dias);\n      let anio = dm[3] ? Number(dm[3]) : hoyMx.year;\n      if (!dm[3] && (mes < hoyMx.month || (mes === hoyMx.month && ini < hoyMx.day))) anio++;\n      const f = (d) => `${anio}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`;\n      if (fechaExiste(f(ini))) {\n        update.fecha = f(ini);\n        if (fin > ini && fechaExiste(f(fin))) update.fecha_regreso = f(fin);\n      }\n    }\n  }\n}\n// 1c) Mes sin días (ej. \"en agosto del 2027\"): con el mes basta. Si la IA no lo guardó, se guarda aquí para no volver a preguntar fechas.\n//     En viajes internacionales (salidas fijas del operador) tampoco se pide día exacto ni regreso.\nconst MESES_N = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];\nconst INTERNACIONAL = /europa|espa[nñ]a|italia|francia|par[ií]s|londres|alemania|suiza|grecia|turqu[ií]a|portugal|circuito|crucero|asia|jap[oó]n|china|tailandia|dubai|egipto|tierra santa|israel|sudam[eé]rica|per[uú]|argentina|chile|colombia|brasil|estados unidos|usa|nueva york|las vegas|orlando|disney|canad[aá]/i;\nif (!update.fechas_texto && !update.fecha && !faltaMes) {\n  const mm = textoCliente.toLowerCase().match(/\\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|sep?tiembre|octubre|noviembre|diciembre)\\b(?:\\s*(?:de|del)?\\s*(20\\d{2}))?/);\n  if (mm) update.fechas_texto = mm[1].replace(/^setiembre$/, 'septiembre') + (mm[2] ? ' ' + mm[2] : '');\n}\nif (INTERNACIONAL.test(String(update.destino || '')) && !update.fechas_texto && update.fecha && !update.fecha_regreso) {\n  const [y, m] = String(update.fecha).split('-');\n  if (y && m) update.fechas_texto = `${MESES_N[Number(m) - 1]} ${y} (salida ${update.fecha})`;\n}\n// 1d) \"Viajo sola/solo\": 1 adulto y sin niños\nif (/\\b(viaj[oa]r?[ée]?|voy|ir[ée]a?|iria)\\s+(yo\\s+)?sol[oa]\\b|^\\s*(yo\\s+)?sol[oa]\\s*(yo)?\\s*[.!]?\\s*$|\\bsol[oa]\\s+yo\\b/i.test(textoCliente)) {\n  if (update.Adultos == null || update.Adultos === '') update.Adultos = 1;\n  if (Number(update.Adultos) === 1 && (update['Niños'] == null || update['Niños'] === '')) update['Niños'] = 0;\n}\n// 1f) Solo vuelo: si el cliente pide únicamente el vuelo, se cotiza el vuelo (nunca \"solo manejamos paquetes\")\nconst PIDE_VUELO = /\\b(s[oó]lo|solamente|[uú]nicamente|nada m[aá]s|nom[aá]s)\\s+(?:\\S+\\s+){0,3}?(vuelos?|boletos?|avi[oó]n)\\b|\\bsin hotel\\b|\\bno (requiero|necesito|quiero|ocupo|busco)\\s+(de\\s+)?(hotel|hospedaje)\\b|\\b(vuelos?|boletos?( de avi[oó]n)?)\\s+(sencillos?|redondos?|de ida)\\b/i;\nconst PIDE_PAQUETE = /\\b(paquete|con hotel|hotel incluido|todo incluido|hospedaje)\\b/i;\nif (PIDE_VUELO.test(textoCliente) || (!update.tipo_viaje && PIDE_VUELO.test(textosCliente))) update.tipo_viaje = 'solo vuelo';\nelse if (update.tipo_viaje === 'solo vuelo' && PIDE_PAQUETE.test(textoCliente) && agente.tipo_viaje === 'paquete') update.tipo_viaje = 'paquete';\nconst esVuelo = update.tipo_viaje === 'solo vuelo';\n// Si el modelo no llenó la ciudad de salida o el equipaje, se toman de la respuesta del cliente\nconst pregAnt = String(filaAnterior.pregunta_anterior || '');\nconst NO_SABE = /^\\s*(no|ni|a[uú]n|todav[ií]a|quiz[aá]s?)\\b/i;\nif (esVuelo && !update.origen) {\n  const LUGAR = \"([A-Za-zÁÉÍÓÚÑáéíóúñ][A-Za-zÁÉÍÓÚÑáéíóúñ. ]{1,40}?)(?=\\\\s*(?:,|\\\\.|;|!|\\\\by\\\\b|\\\\bme\\\\b|\\\\bel\\\\b|\\\\bal?\\\\b|\\\\bpara\\\\b|\\\\bhacia\\\\b|$))\";\n  let m = textoCliente.match(new RegExp(\"\\\\b(?:salgo|saldr[ií]amos|saldr[ií]a|saliendo|salimos|partimos|parto|volar[ií]amos|volamos)\\\\s+(?:de(?:sde)?)\\\\s+(?:la ciudad de\\\\s+|el aeropuerto de\\\\s+)?\" + LUGAR, 'i'));\n  if (!m && /ciudad o aeropuerto saldr|desde qu[eé] ciudad|de d[oó]nde (sales|saldr)/i.test(pregAnt) && !NO_SABE.test(textoCliente))\n    m = textoCliente.match(new RegExp(\"^\\\\s*(?:de(?:sde)?\\\\s+)?(?:la ciudad de\\\\s+|el aeropuerto de\\\\s+)?\" + LUGAR, 'i'));\n  if (m) update.origen = m[1].trim().replace(/^./, ch => ch.toUpperCase());\n}\nif (esVuelo && !update.equipaje && /maleta|equipaje/i.test(pregAnt) && /maleta|equipaje|mano|documentad|mochila|nada|ninguna|sin maleta|no llev/i.test(textoCliente))\n  update.equipaje = textoCliente.trim().slice(0, 100);\n// 2) Qué datos están resueltos (un \"no sé\" anotado cuenta como resuelto)\nconst notas = String(update.notas_ia || '').toLowerCase();\nconst num = (v) => v !== null && v !== undefined && v !== '' && !isNaN(v);\nconst r = {\n  destino: !!update.destino,\n  fechas: !!((update.fecha && update.fecha_regreso) || update.fechas_texto),\n  adultos: num(update.Adultos) || /adult/.test(notas),\n  ninos: num(update['Niños']) || /(niñ|menor)/.test(notas),\n};\nr.edades = !(Number(update['Niños']) > 0) || !!update.Edad_ninios || /edad/.test(notas);\nif (esVuelo) {\n  if (!r.fechas && update.fecha && /solo ida|sencillo|sin regreso/.test(notas + ' ' + textosCliente.toLowerCase())) r.fechas = true;\n  r.origen = !!update.origen || /\\borigen\\b/.test(notas);\n  r.equipaje = !!update.equipaje || /\\bequipaje\\b/.test(notas);\n}\nconst completoCalc = Object.values(r).every(Boolean);\nconst PREGUNTAS = {\n  destino: '¿A qué destino te gustaría viajar? 🏖️',\n  origen: '¿Desde qué ciudad o aeropuerto saldrías? ✈️',\n  equipaje: '¿Llevarás maleta documentada o solo equipaje de mano? 🧳',\n  fechas: '¿Qué fechas tienes en mente para tu viaje? Si aún no lo sabes, no hay problema 😊',\n  adultos: '¿Cuántos adultos viajarán?',\n  ninos: '¿Viajan niños? Si es así, ¿cuántos?',\n  edades: '¿Qué edades tienen los niños?',\n};\nif (esVuelo) {\n  PREGUNTAS.destino = '¿A qué ciudad te gustaría volar? ✈️';\n  PREGUNTAS.fechas = '¿Qué día te gustaría salir y qué día regresarías? Si es solo ida, dime también 😊';\n}\nconst ORDEN_VUELO = ['destino', 'origen', 'fechas', 'adultos', 'ninos', 'edades', 'equipaje'];\nconst pendiente = (esVuelo ? ORDEN_VUELO : Object.keys(r)).find(k => !r[k]);\nlet mensaje = String(agente.mensaje_para_cliente || '');\n// 3) Texto roto (caracteres de control) → no se envía así\nconst roto = /[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/.test(mensaje);\n// 4) Pregunta por fechas cuando ya están resueltas → se cambia por el siguiente dato pendiente\nconst preguntaFechas = r.fechas && /\\?/.test(mensaje) && /(fecha|noches|cu[aá]ndo|regres|salir|salida)/i.test(mensaje.split(/[.!]\\s/).pop());\n// 4b) Pregunta de qué mes es cuando el mes ya se sabe → se cambia por el siguiente dato pendiente\nconst preguntaMes = !faltaMes && !!(update.fecha || update.fechas_texto) && /\\?/.test(mensaje) && /\\bmes\\b/i.test(mensaje);\nif (preguntaMes && pendiente === 'fechas' && update.fecha && !update.fecha_regreso) PREGUNTAS.fechas = '¿Y qué día te gustaría regresar? 😊';\n// Solo vuelo: se quita cualquier frase de \"solo manejamos paquetes\" o que insista en el hotel\nif (esVuelo) {\n  const frases = mensaje.split(/(?<=[.!?])\\s+/);\n  const limpias = frases.filter(f => !/paquete|hotel|hospedaje|no solo vuelos?/i.test(f));\n  if (limpias.length !== frases.length) {\n    mensaje = ('¡Claro! Con gusto te cotizamos tu vuelo ✈️ ' + (pendiente ? PREGUNTAS[pendiente] : '')).trim();\n  }\n}\nconst COMPLETO_MSJ = esVuelo ? '¡Perfecto! Con esto ya tengo lo necesario para cotizar tu vuelo ✈️' : '¡Perfecto! Con esto ya tengo lo necesario para preparar tu cotización 😊';\nif (completoCalc && !agente.todos_los_datos_completos) {\n  mensaje = COMPLETO_MSJ;\n} else if (roto || preguntaFechas || preguntaMes || !mensaje.trim()) {\n  const saludo = esPrimer ? `¡Hola! Soy ${PERSONA} 😊 ` : (preguntaFechas || preguntaMes ? '¡Gracias! ' : '');\n  mensaje = saludo + (pendiente ? PREGUNTAS[pendiente] : COMPLETO_MSJ);\n}\n// 5) Días sin mes → se pregunta el mes (la IA a veces lo supone por las promos)\nif (faltaMes) mensaje = (esPrimer ? `¡Hola! Soy ${PERSONA} 😊 ` : '¡Perfecto! ') + `¿${faltaMes.charAt(0).toUpperCase() + faltaMes.slice(1)} de qué mes te gustaría viajar? 😊`;\nupdate.completo = (esVuelo ? completoCalc : (agente.todos_los_datos_completos === true || completoCalc)) && !faltaMes;\nif (esVuelo && agente.todos_los_datos_completos && !completoCalc && pendiente && !/\\?/.test(mensaje)) mensaje = PREGUNTAS[pendiente];\n// 5b) Primer mensaje: siempre se presenta, aunque el cliente haya escrito saludo y petición juntos\nif (esPrimer && !/\\bsoy\\s/i.test(mensaje)) {\n  // Solo se quita una interjección corta del inicio (\"¡Perfecto, Pablo!\", \"Claro,\"), nunca la frase con el contenido\n  const inicio = mensaje.match(/^¡?\\s*(hola|perfecto|claro|excelente|genial|qu[eé] bien)(,?\\s+([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+))?\\s*(!|\\.|,)\\s*/i);\n  const nombre = inicio && /^[A-ZÁÉÍÓÚÑ]/.test(inicio[3] || '') ? inicio[3] : null;\n  let resto = inicio ? mensaje.slice(inicio[0].length) : mensaje;\n  resto = resto.charAt(0).toUpperCase() + resto.slice(1);\n  mensaje = `¡Hola${nombre ? ' ' + nombre : ''}! Soy ${PERSONA} 😊 ` + resto;\n}\n// 5c) Cuando ya se tiene el mes, se quita la nota \"falta el mes\" para que no quede vieja en el CRM\nif (!faltaMes && (update.fecha || update.fechas_texto) && update.notas_ia)\n  update.notas_ia = String(update.notas_ia).replace(/D[ií]as:[^.]*falta el mes\\.?\\s*/gi, '').trim() || null;\n// 6) Nunca decir que no hay promociones: se quita esa frase y queda solo la parte positiva\nmensaje = mensaje.replace(/(actualmente\\s+|por (el )?momento\\s+|por ahora\\s+)?no (tenemos|contamos con|manejamos|hay) (ninguna |otras |más )?promoci[oó]n(es)?[^.!?,;]*[,;.!]?\\s*(pero\\s+)?/gi, '').replace(/\\s{2,}/g, ' ').trim();\nmensaje = mensaje.charAt(0).toUpperCase() + mensaje.slice(1);\n// 6b) Cliente perdido: ya compró con otra agencia/persona o ya no le interesa → despedida, sin más preguntas\nconst PERDIDO_RX = /(con|en) otra agencia|ya me (ayudaron|atendieron)|ya (lo |la |los )?(compr|reserv|pagu|contrat|apart)[eéa]\\w*\\s+(con|en|por)\\s+(otr|una?\\b|alguien|un se[nñ]or|una se[nñ]ora)|ya no (me )?interesa|no me interesa\\W*(gracias\\W*)?$|no (estoy|estamos) interesad|ya no (vamos|voy) a viajar|cancel(amos|[eé]) (el|mi|nuestro) viaje/i;\nconst perdido = agente.cliente_perdido === true || PERDIDO_RX.test(textoCliente);\nupdate.perdido = perdido;\nupdate.motivo_perdido = perdido ? String(textoCliente || agente.motivo_perdido || '').replace(/\\s+/g, ' ').trim().slice(0, 200) : null;\nif (perdido) {\n  const nom = String(update.nombre || '').trim().split(/\\s+/)[0];\n  const n = /^[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}$/.test(nom) ? ', ' + nom.charAt(0).toUpperCase() + nom.slice(1).toLowerCase() : '';\n  const yaViaja = /reserv|compr|pagu|contrat|apart|ayudaron|atendieron|agencia|boleto|tengo/i.test(textoCliente + ' ' + (agente.motivo_perdido || ''));\n  mensaje = yaViaja\n    ? `¡Gracias por avisarnos${n}! 😊 Que disfrutes mucho tu viaje. Si más adelante planeas otro, aquí estaremos para ayudarte ✈️`\n    : `¡Gracias por avisarnos${n}! 😊 Si más adelante te animas a viajar, aquí estaremos para ayudarte ✈️`;\n  update.completo = false;\n}\n// 7) Rescate manual: si alguien escribió la respuesta en el formulario, se envía ese texto tal cual\nconst respuestaManual = String(($('Webhook').first().json.body || {}).respuesta_manual || '').trim();\nif (respuestaManual) mensaje = respuestaManual;\n// 8) Pausa entre semana: de lunes 7:00 a sábado 15:00 la IA no conversa (atienden las asesoras).\n//    Sigue leyendo y guardando los datos del viaje; solo al primer mensaje de un cliente nuevo manda la bienvenida.\nconst mxAhora = DateTime.now().setZone('America/Mexico_City');\nconst iaActiva = (mxAhora.weekday === 6 && mxAhora.hour >= 15) || mxAhora.weekday === 7 || (mxAhora.weekday === 1 && mxAhora.hour < 7);\nconst whBody = $('Webhook').first().json.body || {};\nupdate.pausa = !iaActiva && !respuestaManual && !whBody.forzar_ia;\nupdate.enviar = true;\nif (update.pausa) {\n  if (esPrimer && !update.completo) {\n    const nom = String(datos.Nombre || '').trim().split(/\\s+/)[0];\n    const nombreOk = /^[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}$/.test(nom) ? ' ' + nom.charAt(0).toUpperCase() + nom.slice(1).toLowerCase() : '';\n    mensaje = `Hola${nombreOk}, es un gusto atenderte 😊 Para poder generar tu cotización te pedimos nos ayudes con los siguientes datos:\\n- Destino\\n- Fechas de viaje\\n- Cantidad de adultos\\n- Cantidad de menores con sus edades\\n- Hotel de preferencia\\n\\nCon esta información nuestros asesores de venta trabajarán en tu cotización y podrán hacértela llegar lo antes posible.`;\n  } else if (!update.completo) {\n    update.enviar = false;\n  }\n}\nupdate.pregunta_anterior = update.enviar ? mensaje : (filaAnterior.pregunta_anterior || null);\nif (historial.length) historial[historial.length - 1].agente = update.enviar ? mensaje : '(sin respuesta automática: atiende la asesora)';\nupdate.historial_conversacion = JSON.stringify(historial);\n\n// Caracteres de control (a veces el modelo rompe acentos): se quitan antes de guardar\nfor (const k of Object.keys(update)) if (typeof update[k] === 'string') update[k] = update[k].replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/g, '');\nreturn [{ json: update }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1909,7 +1910,8 @@
           "id": "DukoFMt81v327P5l",
           "name": "GHL - PIT - Periodismo"
         }
-      }
+      },
+      "disabled": true
     },
     {
       "parameters": {
@@ -2984,7 +2986,7 @@
           "conditions": [
             {
               "id": "c979f0f9-4fc0-4512-b649-aa95adfbdc1e",
-              "leftValue": "={{ ($json.alarma === 'rojo' || $json.alarma === 'sin_anuncio') && !$('Webhook').first().json.body.forzar_ia }}",
+              "leftValue": "={{ ($json.alarma === 'rojo' || $json.alarma === 'sin_anuncio') && !$('Webhook').first().json.body.forzar_ia && (($now.setZone('America/Mexico_City').weekday === 6 && $now.setZone('America/Mexico_City').hour >= 15) || $now.setZone('America/Mexico_City').weekday === 7 || ($now.setZone('America/Mexico_City').weekday === 1 && $now.setZone('America/Mexico_City').hour < 7)) }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -4160,6 +4162,202 @@
         }
       },
       "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6c4479c6-283d-40eb-b5aa-8e94ac689403",
+              "leftValue": "={{ $('Parser de datos1').first().json.enviar !== false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "52dac831-3686-49e0-a1d8-3d16d5f1e445",
+      "name": "¿Enviar respuesta?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2288,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c0923fd5-0ff7-4f65-860f-d504de02679f",
+              "leftValue": "={{ $('Parser de datos1').first().json.enviar !== false }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6c6981f7-c217-4412-9e26-f894793d1da5",
+      "name": "¿Enviar despedida?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2894,
+        1080
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Si la asesora ya mandó una cotización (mensaje con precios), se arma la conversación para que la IA saque los datos.\n// Solo se llenan campos vacíos: nunca se sobrescribe lo que la asesora capturó a mano.\nconst CAMPOS = {\"destino_mx\": {\"id\": \"yJnlbEvPysQ5JxaTCSe8\", \"tipo\": \"TEXT\"}, \"fecha_entrada_mx\": {\"id\": \"cuKaWWvNSaCylRRhWxZO\", \"tipo\": \"DATE\"}, \"fecha_salida_mx\": {\"id\": \"8aIp7y5t4aGkQeR7sZld\", \"tipo\": \"DATE\"}, \"noches_mx\": {\"id\": \"2WrTZD5zHe7XdueqgsQl\", \"tipo\": \"NUMERICAL\"}, \"das_mx\": {\"id\": \"xs4QjiqlWeU0iblVJOvs\", \"tipo\": \"NUMERICAL\"}, \"adultos_mx\": {\"id\": \"AlfNuB6rtfnBlvc73wGp\", \"tipo\": \"NUMERICAL\"}, \"menores_mx\": {\"id\": \"RIy59R9XCVyuMkEevy9u\", \"tipo\": \"NUMERICAL\"}, \"edad_menores_mx\": {\"id\": \"isN9dpL0qQLfa29ns5wG\", \"tipo\": \"TEXT\"}, \"beneficios_mx\": {\"id\": \"VrAoDiuXYgDGS1jV2grS\", \"tipo\": \"TEXT\"}, \"hotel_1_mx\": {\"id\": \"2sp6EotIRD5sBbQCQODe\", \"tipo\": \"TEXT\"}, \"tipo_de_habitacin_1_mx\": {\"id\": \"9gZEkvZcwxiIToy6tWYc\", \"tipo\": \"TEXT\"}, \"costo_hotel_1_mx\": {\"id\": \"195yH3ou2xCWDiB6Hnoa\", \"tipo\": \"MONETORY\"}, \"hotel_2_mx\": {\"id\": \"iu9viwzc63k5D1cPSUf5\", \"tipo\": \"TEXT\"}, \"tipo_de_habitacin_2_mx\": {\"id\": \"xKH7kq4uEC6HFBqwHIs0\", \"tipo\": \"TEXT\"}, \"costo_hotel_2_mx\": {\"id\": \"3L0KGHLfTSXH6vxJwqZZ\", \"tipo\": \"MONETORY\"}, \"hotel_3_mx\": {\"id\": \"rhHH5RuVeXqFSf8xmoty\", \"tipo\": \"TEXT\"}, \"tipo_de_habitacin_3_mx\": {\"id\": \"te8emHLwsjh0oMYGuVD7\", \"tipo\": \"TEXT\"}, \"costo_hotel_3_mx\": {\"id\": \"W5NQgQPK73qT53PPWggo\", \"tipo\": \"MONETORY\"}, \"hotel_definitivo\": {\"id\": \"ZPexLKM5Fawqrvq1S7F6\", \"tipo\": \"TEXT\"}, \"destino_definitivo\": {\"id\": \"eDk6MJDEhl0refOWeD6q\", \"tipo\": \"TEXT\"}, \"habitaciones_definitivo\": {\"id\": \"SrK5eYc3cGXuIVEqfmRp\", \"tipo\": \"LARGE_TEXT\"}, \"fecha_de_salida_definitivo\": {\"id\": \"cUKXHmJw8imeeLonQSpO\", \"tipo\": \"DATE\"}, \"fecha_de_regreso_definitivo\": {\"id\": \"ub0rXHYL4vo0IpqE7G1q\", \"tipo\": \"DATE\"}, \"fecha_y_hora_de_entrada_definitivo\": {\"id\": \"iDy0WHqge88B2J8SWbj3\", \"tipo\": \"TEXT\"}, \"fecha_y_hora_de_salida_definitivo\": {\"id\": \"ZZaPLGdEi7bDfiRgaWMt\", \"tipo\": \"TEXT\"}};\nconst c = $('GHL contacto (origen)').first().json.contact || {};\nconst valores = Object.fromEntries((c.customFields || []).map(f => [f.id, f.value]));\nconst faltan = Object.keys(CAMPOS).filter(k => [undefined, null, ''].includes(valores[CAMPOS[k].id]));\nlet msgs = [];\ntry { msgs = ($('GHL mensajes (texto)').first().json.messages?.messages || []).slice().reverse(); } catch (e) {}\nconst PRECIO = /\\$\\s?\\d|\\d{1,3}(,\\d{3})+|\\d{4,}\\s*(pesos|mxn|usd|d[oó]lares)/i;\nconst lineas = []; let hayCotizacion = false;\nfor (const m of msgs) {\n  if (String(m.messageType || '').startsWith('TYPE_ACTIVITY') || !m.body) continue;\n  const b = String(m.body).trim();\n  if (m.direction === 'outbound') {\n    if (m.source === 'workflow' || !m.userId) continue;\n    if (PRECIO.test(b)) hayCotizacion = true;\n    lineas.push(`ASESORA (${String(m.dateAdded).slice(0, 10)}): ${b}`);\n  } else lineas.push(`CLIENTE (${String(m.dateAdded).slice(0, 10)}): ${b}`);\n}\nif (!hayCotizacion || !faltan.length) return [];\nreturn [{ json: { conversacion: lineas.join('\\n\\n').slice(-12000), faltan, CAMPOS } }];"
+      },
+      "id": "c6f2bc24-7473-4617-834d-7fbf05100129",
+      "name": "Cotización: leer conversación",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -500,
+        660
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Fecha de hoy: {{ $now.setZone('America/Mexico_City').toFormat('yyyy-MM-dd') }}\n\nConversación (de la más vieja a la más nueva):\n{{ $json.conversacion }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "Eres asistente de una agencia de viajes. Lees la conversación entre la ASESORA de ventas y el CLIENTE y sacas los datos de la ÚLTIMA cotización que la asesora le envió, y si el cliente ya eligió una opción.\nReglas:\n- Usa solo lo que está escrito; nunca inventes. Si un dato no aparece, déjalo vacío (\"\").\n- hotel_1..hotel_3: las primeras 3 opciones de hotel de la última cotización, en el orden en que la asesora las mandó; habitacion_N es el tipo de habitación o vista; costo_N es el precio total de esa opción solo con números (ej. \"10396\"), sin signo de pesos ni comas.\n- fecha_entrada / fecha_salida en texto como las escribió la asesora (ej. \"30 de octubre\"); fecha_entrada_iso / fecha_salida_iso en formato AAAA-MM-DD (usa la fecha de hoy para deducir el año; vacío si no hay día exacto).\n- noches, dias, adultos y menores solo con números; edad_menores en texto (ej. \"8 y 5 años\").\n- beneficios: beneficios del hotel que mencione la asesora (menores gratis, desayuno a la llegada, entrada anticipada…), en una línea.\n- cliente_eligio es true SOLO si el cliente dice claramente con cuál opción/hotel se queda o quiere reservar. Entonces llena hotel_elegido, habitacion_elegida y costo_elegido con esa opción (puede ser una que no esté entre las 3 primeras).\n- hay_cotizacion es false si en la conversación no hay una cotización con precios de la asesora."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -280,
+        660
+      ],
+      "id": "6fcd99a9-a7e7-488b-99a0-64a1c3282822",
+      "name": "IA cotización",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -320,
+        860
+      ],
+      "id": "281bdd7c-78af-4bf2-8648-4074f0682ece",
+      "name": "OpenAI cotización",
+      "credentials": {
+        "openAiApi": {
+          "id": "W5zBaQ7k25sn9YQz",
+          "name": "RsViaje Independencia"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"destino\": {\n      \"type\": \"string\"\n    },\n    \"fecha_entrada\": {\n      \"type\": \"string\"\n    },\n    \"fecha_salida\": {\n      \"type\": \"string\"\n    },\n    \"fecha_entrada_iso\": {\n      \"type\": \"string\"\n    },\n    \"fecha_salida_iso\": {\n      \"type\": \"string\"\n    },\n    \"noches\": {\n      \"type\": \"string\"\n    },\n    \"dias\": {\n      \"type\": \"string\"\n    },\n    \"adultos\": {\n      \"type\": \"string\"\n    },\n    \"menores\": {\n      \"type\": \"string\"\n    },\n    \"edad_menores\": {\n      \"type\": \"string\"\n    },\n    \"beneficios\": {\n      \"type\": \"string\"\n    },\n    \"hotel_1\": {\n      \"type\": \"string\"\n    },\n    \"habitacion_1\": {\n      \"type\": \"string\"\n    },\n    \"costo_1\": {\n      \"type\": \"string\"\n    },\n    \"hotel_2\": {\n      \"type\": \"string\"\n    },\n    \"habitacion_2\": {\n      \"type\": \"string\"\n    },\n    \"costo_2\": {\n      \"type\": \"string\"\n    },\n    \"hotel_3\": {\n      \"type\": \"string\"\n    },\n    \"habitacion_3\": {\n      \"type\": \"string\"\n    },\n    \"costo_3\": {\n      \"type\": \"string\"\n    },\n    \"hotel_elegido\": {\n      \"type\": \"string\"\n    },\n    \"habitacion_elegida\": {\n      \"type\": \"string\"\n    },\n    \"costo_elegido\": {\n      \"type\": \"string\"\n    },\n    \"hay_cotizacion\": {\n      \"type\": \"boolean\"\n    },\n    \"cliente_eligio\": {\n      \"type\": \"boolean\"\n    }\n  },\n  \"required\": [\n    \"destino\",\n    \"fecha_entrada\",\n    \"fecha_salida\",\n    \"fecha_entrada_iso\",\n    \"fecha_salida_iso\",\n    \"noches\",\n    \"dias\",\n    \"adultos\",\n    \"menores\",\n    \"edad_menores\",\n    \"beneficios\",\n    \"hotel_1\",\n    \"habitacion_1\",\n    \"costo_1\",\n    \"hotel_2\",\n    \"habitacion_2\",\n    \"costo_2\",\n    \"hotel_3\",\n    \"habitacion_3\",\n    \"costo_3\",\n    \"hotel_elegido\",\n    \"habitacion_elegida\",\n    \"costo_elegido\",\n    \"hay_cotizacion\",\n    \"cliente_eligio\"\n  ]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        -140,
+        860
+      ],
+      "id": "bd3b6798-07e1-466e-b0a5-d2b63851a5be",
+      "name": "Formato cotización"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pasa lo que sacó la IA a los campos del contacto (solo los que están vacíos, con el tipo que pide GHL)\nconst o = $json.output || {};\nconst { faltan, CAMPOS } = $('Cotización: leer conversación').first().json;\nif (!o.hay_cotizacion) return [];\nconst v = {\n  destino_mx: o.destino, fecha_entrada_mx: o.fecha_entrada, fecha_salida_mx: o.fecha_salida, noches_mx: o.noches, das_mx: o.dias,\n  adultos_mx: o.adultos, menores_mx: o.menores, edad_menores_mx: o.edad_menores, beneficios_mx: o.beneficios,\n  hotel_1_mx: o.hotel_1, tipo_de_habitacin_1_mx: o.habitacion_1, costo_hotel_1_mx: o.costo_1,\n  hotel_2_mx: o.hotel_2, tipo_de_habitacin_2_mx: o.habitacion_2, costo_hotel_2_mx: o.costo_2,\n  hotel_3_mx: o.hotel_3, tipo_de_habitacin_3_mx: o.habitacion_3, costo_hotel_3_mx: o.costo_3,\n};\nconst iso = { fecha_entrada_mx: o.fecha_entrada_iso, fecha_salida_mx: o.fecha_salida_iso };\nif (o.cliente_eligio && o.hotel_elegido) {\n  const ocup = [o.adultos ? `${o.adultos} adultos` : '', Number(o.menores) > 0 ? `${o.menores} ${Number(o.menores) === 1 ? 'menor' : 'menores'}${o.edad_menores ? ' (' + o.edad_menores + ')' : ''}` : ''].filter(Boolean).join(' y ');\n  Object.assign(v, { hotel_definitivo: o.hotel_elegido, destino_definitivo: o.destino,\n    habitaciones_definitivo: [o.habitacion_elegida, ocup, o.costo_elegido ? '$' + o.costo_elegido : ''].filter(Boolean).join(' · '),\n    fecha_y_hora_de_entrada_definitivo: o.fecha_entrada, fecha_y_hora_de_salida_definitivo: o.fecha_salida,\n    fecha_de_salida_definitivo: o.fecha_entrada_iso, fecha_de_regreso_definitivo: o.fecha_salida_iso });\n}\nconst customFields = [];\nfor (const k of faltan) {\n  let val = (CAMPOS[k].tipo === 'DATE' && iso[k] !== undefined) ? iso[k] : v[k];\n  if (val === undefined || val === null || String(val).trim() === '') continue;\n  val = String(val).trim();\n  if (CAMPOS[k].tipo === 'NUMERICAL' || CAMPOS[k].tipo === 'MONETORY') { const n = Number(val.replace(/[^\\d.]/g, '')); if (!val.match(/\\d/) || isNaN(n)) continue; val = n; }\n  else if (CAMPOS[k].tipo === 'DATE') { if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(val)) continue; }\n  customFields.push({ id: CAMPOS[k].id, fieldValue: val });\n}\nif (!customFields.length) return [];\nreturn [{ json: { contact_id: $('Webhook').first().json.body.contact_id, customFields } }];"
+      },
+      "id": "75f2716a-e045-4e7f-bb86-5cb5c7cffc6d",
+      "name": "Cotización: campos a llenar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        60,
+        660
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contact_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"customFields\": {{ JSON.stringify($json.customFields) }}\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        280,
+        660
+      ],
+      "id": "a9342280-9724-4620-9118-9ca3ce82f25e",
+      "name": "Cotización: guardar en GHL",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput"
     }
   ],
   "connections": {
@@ -4371,7 +4569,7 @@
       "main": [
         [
           {
-            "node": "Respuesta_cliente",
+            "node": "¿Enviar respuesta?",
             "type": "main",
             "index": 0
           }
@@ -4892,6 +5090,11 @@
             "node": "Origen del mensaje",
             "type": "main",
             "index": 0
+          },
+          {
+            "node": "Cotización: leer conversación",
+            "type": "main",
+            "index": 0
           }
         ]
       ]
@@ -5257,8 +5460,92 @@
       "main": [
         [
           {
+            "node": "¿Enviar despedida?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Enviar respuesta?": {
+      "main": [
+        [
+          {
+            "node": "Respuesta_cliente",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "customFields_oportunity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Enviar despedida?": {
+      "main": [
+        [
+          {
             "node": "Despedida (perdido)",
             "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cotización: leer conversación": {
+      "main": [
+        [
+          {
+            "node": "IA cotización",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IA cotización": {
+      "main": [
+        [
+          {
+            "node": "Cotización: campos a llenar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cotización: campos a llenar": {
+      "main": [
+        [
+          {
+            "node": "Cotización: guardar en GHL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI cotización": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "IA cotización",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formato cotización": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "IA cotización",
+            "type": "ai_outputParser",
             "index": 0
           }
         ]
