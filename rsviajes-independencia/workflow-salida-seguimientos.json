@@ -1,0 +1,1836 @@
+{
+  "name": "Rs Viajes – Sacar de seguimientos a perdidos y vendidos (todas las agencias)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "37 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "51fd86b5-d20c-4a26-82fe-5cb465f16534",
+      "name": "Cada hora",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "path": "tmp-salida-seg-868c5db2d4ec",
+        "options": {}
+      },
+      "id": "35dd4669-cd4b-46a5-a340-b14be16d7040",
+      "name": "Revisar (webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        800
+      ],
+      "webhookId": "tmp-salida-seg-868c5db2d4ec"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "2O4BBoTVOs95TgWbel6e"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "5ZjBcNbDKm9Lm2fmN1dP"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "26a85704-4260-412a-80b2-e7cd43c00090",
+      "name": "Oportunidades Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Clientes perdidos, ganados o ya en venta/viaje (Con Anticipo, Pagado, Mañana sale, En destino, De regreso, Cliente Ganado, Cliente perdido)\n// que cambiaron en las últimas 48 h: se sacan de todas las automatizaciones Seg_* de GHL y se les quitan las etiquetas seg_*.\n// (Las automatizaciones Seg_* no tienen salida cuando la vendedora marca perdido/vendido y seguían mandando mensajes.)\nconst AG = {\"agencia\": \"independencia\", \"fin\": [\"e78c4e4f-6a6d-401a-af2a-819fc33f2ef8\", \"67235b6d-4d73-4bea-b10f-33b597033dcf\", \"500babcc-6db9-4549-b21c-45aa2d70f348\", \"5b48f3b5-316e-4695-8202-18ca201c409f\", \"b56d8cfa-7afe-4003-b75b-17bc76cefd4f\", \"0286bcb5-b8f1-4e70-9fa0-a647b7e9f9ff\", \"c754a483-d476-4963-ab8c-fd5dadd47745\"], \"seg\": [\"2ec85fbf-8964-4167-a612-b87444daa92a\"]};\nlet dias = 2, dry = false;\ntry { const q = $('Revisar (webhook)').first().json.query || {}; dias = Number(q.dias) || 2; dry = String(q.dry || '') === '1'; } catch (e) {}\nconst desde = Date.now() - dias * 864e5;\nconst contactos = new Map();\nfor (const o of $('Oportunidades Independencia').all().flatMap(i => i.json.opportunities || [])) {\n  const fin = o.status === 'lost' || o.status === 'won' || AG.fin.includes(o.pipelineStageId);\n  const cambio = Math.max(Date.parse(o.lastStatusChangeAt || 0) || 0, Date.parse(o.lastStageChangeAt || 0) || 0);\n  if (fin && cambio >= desde && o.contactId) contactos.set(o.contactId, o.contact?.name || o.name || '');\n}\nconst resumen = { agencia: AG.agencia, dias, contactos: contactos.size, ejemplos: [...contactos.values()].slice(0, 15) };\nif (dry || !contactos.size) return [{ json: { tipo: 'resumen', ...resumen } }];\nconst out = [];\nfor (const cid of contactos.keys()) {\n  for (const wf of AG.seg) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n}\nreturn out;"
+      },
+      "id": "040ee3a3-f7c4-4831-a329-5200f78ed788",
+      "name": "Plan Independencia",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c0527856-accd-446f-90e1-61c25168dc4a",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6ee408f9-7964-4da8-b269-19cd9d05b4e4",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "3a680959-2833-457c-a1e8-8260856acdac",
+      "name": "Acción Independencia",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        690,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "88cf54e4-c2a7-48b9-9e02-6c81853e1681",
+      "name": "Sacar de Seg Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        -60
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "87e18c45-64b4-416c-83cb-85ff3d2e5e76",
+      "name": "Quitar etiquetas Independencia",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        60
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rWAEGS39h2YWXLc7",
+          "name": "GHL - PIT - Independencia"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "oC2FNTV3Dc5yhLyrGvoy"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "thwp9derGg2kxfJsxuwC"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "1b3ba57c-664b-4f52-b3ea-38f39fdcc2b3",
+      "name": "Oportunidades Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Clientes perdidos, ganados o ya en venta/viaje (Con Anticipo, Pagado, Mañana sale, En destino, De regreso, Cliente Ganado, Cliente perdido)\n// que cambiaron en las últimas 48 h: se sacan de todas las automatizaciones Seg_* de GHL y se les quitan las etiquetas seg_*.\n// (Las automatizaciones Seg_* no tienen salida cuando la vendedora marca perdido/vendido y seguían mandando mensajes.)\nconst AG = {\"agencia\": \"centro\", \"fin\": [\"490f5abf-631a-49d5-9281-f446191d87be\", \"1b07617c-940a-4b04-b87b-9eea3b0ddf68\", \"adedc55f-ab35-4fca-ac47-ac5dc8c9677d\", \"1b1abd72-cfc4-46a0-991d-59f39d101a26\", \"6578c3fa-1d92-4a49-ab6f-ff141ed2ac2e\", \"fd044de5-6bf8-4b0b-833e-9fe72afd1248\", \"b537757d-761e-4801-ba75-edf010c500ab\"], \"seg\": [\"d649cbbc-61e8-4944-9061-2be9a5e86e59\"]};\nlet dias = 2, dry = false;\ntry { const q = $('Revisar (webhook)').first().json.query || {}; dias = Number(q.dias) || 2; dry = String(q.dry || '') === '1'; } catch (e) {}\nconst desde = Date.now() - dias * 864e5;\nconst contactos = new Map();\nfor (const o of $('Oportunidades Centro').all().flatMap(i => i.json.opportunities || [])) {\n  const fin = o.status === 'lost' || o.status === 'won' || AG.fin.includes(o.pipelineStageId);\n  const cambio = Math.max(Date.parse(o.lastStatusChangeAt || 0) || 0, Date.parse(o.lastStageChangeAt || 0) || 0);\n  if (fin && cambio >= desde && o.contactId) contactos.set(o.contactId, o.contact?.name || o.name || '');\n}\nconst resumen = { agencia: AG.agencia, dias, contactos: contactos.size, ejemplos: [...contactos.values()].slice(0, 15) };\nif (dry || !contactos.size) return [{ json: { tipo: 'resumen', ...resumen } }];\nconst out = [];\nfor (const cid of contactos.keys()) {\n  for (const wf of AG.seg) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n}\nreturn out;"
+      },
+      "id": "2d0cd1ef-5371-4818-b3d3-5f0d10709ab4",
+      "name": "Plan Centro",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "00dcf544-e093-4198-9bc3-9d3863eefa60",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "42d91b3e-b6e1-48c5-9305-3c7b1cb778c8",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ce4d139b-2e4f-462d-838a-1f97a2fd5be0",
+      "name": "Acción Centro",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        690,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "fae1276d-42f6-481b-8603-096c000f7526",
+      "name": "Sacar de Seg Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        240
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "34da6758-c15a-4f93-afd3-8657564b76aa",
+      "name": "Quitar etiquetas Centro",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        360
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "W068AAHuix5p3uWC",
+          "name": "GHL - PIT - Centro"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "Jf5jBydZMO0fdMeo1d4O"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "RzAjsLsppuOq0T0yiVIf"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "8e6775d3-f8e5-4dc2-a5cf-779a417fd9de",
+      "name": "Oportunidades Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        600
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Clientes perdidos, ganados o ya en venta/viaje (Con Anticipo, Pagado, Mañana sale, En destino, De regreso, Cliente Ganado, Cliente perdido)\n// que cambiaron en las últimas 48 h: se sacan de todas las automatizaciones Seg_* de GHL y se les quitan las etiquetas seg_*.\n// (Las automatizaciones Seg_* no tienen salida cuando la vendedora marca perdido/vendido y seguían mandando mensajes.)\nconst AG = {\"agencia\": \"periodismo\", \"fin\": [\"d0d231d1-f528-4076-916b-4795466c6410\", \"6de11eee-324c-4fc1-86af-bcf97a6304f3\", \"b2493bfc-8262-41c9-8544-bfb656c603a8\", \"844e7583-e239-459a-aa09-cae4a170edaf\", \"cb3dfea2-695b-43e1-8812-08c27251de25\", \"eacc886c-79fa-4091-8289-9e6850896f2f\", \"eb156bcd-5ed4-423c-ae54-65fd8cf09309\"], \"seg\": [\"1ca677cb-906f-4b4f-acb4-3b8c7e43b2d1\"]};\nlet dias = 2, dry = false;\ntry { const q = $('Revisar (webhook)').first().json.query || {}; dias = Number(q.dias) || 2; dry = String(q.dry || '') === '1'; } catch (e) {}\nconst desde = Date.now() - dias * 864e5;\nconst contactos = new Map();\nfor (const o of $('Oportunidades Periodismo').all().flatMap(i => i.json.opportunities || [])) {\n  const fin = o.status === 'lost' || o.status === 'won' || AG.fin.includes(o.pipelineStageId);\n  const cambio = Math.max(Date.parse(o.lastStatusChangeAt || 0) || 0, Date.parse(o.lastStageChangeAt || 0) || 0);\n  if (fin && cambio >= desde && o.contactId) contactos.set(o.contactId, o.contact?.name || o.name || '');\n}\nconst resumen = { agencia: AG.agencia, dias, contactos: contactos.size, ejemplos: [...contactos.values()].slice(0, 15) };\nif (dry || !contactos.size) return [{ json: { tipo: 'resumen', ...resumen } }];\nconst out = [];\nfor (const cid of contactos.keys()) {\n  for (const wf of AG.seg) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n}\nreturn out;"
+      },
+      "id": "e5cde091-c7bc-479b-9f6a-9cb9cbb56166",
+      "name": "Plan Periodismo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "9585a7c2-226b-4a5f-8b04-2e18905cbd6c",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "630dbc1a-b4f9-438f-adc7-efe1ad2554ab",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fad31eff-02a1-45e8-97a7-5acb81b409e2",
+      "name": "Acción Periodismo",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        690,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "0fef3a80-6e26-416a-b7ce-12f107446893",
+      "name": "Sacar de Seg Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        540
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "81a9ecbe-b5f7-40e2-a641-ece1e583058f",
+      "name": "Quitar etiquetas Periodismo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        660
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "DukoFMt81v327P5l",
+          "name": "GHL - PIT - Periodismo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "UIJiu5Wa9iPVzMpbaZcx"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "QxW5mmE6EmqSIHnmsPBm"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "1f8a4ee7-1efd-4046-a214-008d936a1d11",
+      "name": "Oportunidades Matriz",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        900
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "keLp0liZSLxAedNf",
+          "name": "GHL-PIT-RsMatriz"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Clientes perdidos, ganados o ya en venta/viaje (Con Anticipo, Pagado, Mañana sale, En destino, De regreso, Cliente Ganado, Cliente perdido)\n// que cambiaron en las últimas 48 h: se sacan de todas las automatizaciones Seg_* de GHL y se les quitan las etiquetas seg_*.\n// (Las automatizaciones Seg_* no tienen salida cuando la vendedora marca perdido/vendido y seguían mandando mensajes.)\nconst AG = {\"agencia\": \"matriz\", \"fin\": [\"463e87c8-8aee-4b86-9887-9544db9987e8\", \"9529c45e-dfcc-4aef-94e0-b09e792bef91\", \"0546ee82-07bd-4ce5-b7df-09ac21128cb9\", \"22ae2603-0be5-4217-82db-db1a37988bdb\", \"2c3f09fd-bf54-42b7-9a04-f656747e07bc\", \"8e9ea65d-6880-4455-92e0-6fc8546d5f95\", \"2247822d-9be7-4eaf-814c-6d573d6a706a\"], \"seg\": [\"f1dcd43f-94a2-4a92-95b8-2405c5728edf\", \"fda3c6ba-c9dc-4d83-85a4-1a834b57f4cb\", \"2b36101a-6e52-459f-ba77-71ef1c7f081a\", \"1dc27456-9bab-4d47-b64c-90a317fe7d56\", \"aa25448d-fde7-4e82-90bb-1a22eb229c19\"]};\nlet dias = 2, dry = false;\ntry { const q = $('Revisar (webhook)').first().json.query || {}; dias = Number(q.dias) || 2; dry = String(q.dry || '') === '1'; } catch (e) {}\nconst desde = Date.now() - dias * 864e5;\nconst contactos = new Map();\nfor (const o of $('Oportunidades Matriz').all().flatMap(i => i.json.opportunities || [])) {\n  const fin = o.status === 'lost' || o.status === 'won' || AG.fin.includes(o.pipelineStageId);\n  const cambio = Math.max(Date.parse(o.lastStatusChangeAt || 0) || 0, Date.parse(o.lastStageChangeAt || 0) || 0);\n  if (fin && cambio >= desde && o.contactId) contactos.set(o.contactId, o.contact?.name || o.name || '');\n}\nconst resumen = { agencia: AG.agencia, dias, contactos: contactos.size, ejemplos: [...contactos.values()].slice(0, 15) };\nif (dry || !contactos.size) return [{ json: { tipo: 'resumen', ...resumen } }];\nconst out = [];\nfor (const cid of contactos.keys()) {\n  for (const wf of AG.seg) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n}\nreturn out;"
+      },
+      "id": "1c597fb4-4638-4ca8-a552-0b54122a72e2",
+      "name": "Plan Matriz",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c3a7c76a-3a78-4601-878b-a7566511312b",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ff3710f4-400b-4c9e-b7e3-82b8fbf51501",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "6d62a93c-4aa4-4ffd-9286-2886ac85b503",
+      "name": "Acción Matriz",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        690,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "c6400808-6be0-4b64-a3d5-e13ffb6a2ffc",
+      "name": "Sacar de Seg Matriz",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        840
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "keLp0liZSLxAedNf",
+          "name": "GHL-PIT-RsMatriz"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "a9fe6331-e16b-4e54-ae2c-58e3d3520b86",
+      "name": "Quitar etiquetas Matriz",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        960
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "keLp0liZSLxAedNf",
+          "name": "GHL-PIT-RsMatriz"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "4xUuPucjdj14sqVme6sO"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "GUvcGrI1qq62OcntR5br"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "3b1cefd0-8ab7-4701-9c99-73c0a1f67316",
+      "name": "Oportunidades Hijar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        1200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aOLNoZxnstcTG6kV",
+          "name": "GHL - PIT - Hijar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Clientes perdidos, ganados o ya en venta/viaje (Con Anticipo, Pagado, Mañana sale, En destino, De regreso, Cliente Ganado, Cliente perdido)\n// que cambiaron en las últimas 48 h: se sacan de todas las automatizaciones Seg_* de GHL y se les quitan las etiquetas seg_*.\n// (Las automatizaciones Seg_* no tienen salida cuando la vendedora marca perdido/vendido y seguían mandando mensajes.)\nconst AG = {\"agencia\": \"hijar\", \"fin\": [\"431cab18-bc9d-40c4-a0e2-59e01dfa65de\", \"7f3f9a86-e4dc-4f38-8195-3d70ebdad2df\", \"336474d5-e9c4-419c-9ff2-bcedeaf1daa0\", \"19c6c374-568c-4de6-b313-c47f625d31c9\", \"ba0b8281-1209-48fe-80de-4d1873880c03\", \"9c2b8728-0775-4682-ab69-40c3144e9e0f\", \"82d9bc9f-1804-4c1e-a237-80708499555d\"], \"seg\": [\"66bc0e4a-bbcc-4498-ab7d-1af370c8e5fd\", \"f796a5a9-78d6-4887-b7f3-1eee0f4f33bd\", \"798bf33a-a5cb-413a-8376-96d4ca7681eb\", \"7d9adc95-c167-4bc1-a64d-7529e59d4c14\"]};\nlet dias = 2, dry = false;\ntry { const q = $('Revisar (webhook)').first().json.query || {}; dias = Number(q.dias) || 2; dry = String(q.dry || '') === '1'; } catch (e) {}\nconst desde = Date.now() - dias * 864e5;\nconst contactos = new Map();\nfor (const o of $('Oportunidades Hijar').all().flatMap(i => i.json.opportunities || [])) {\n  const fin = o.status === 'lost' || o.status === 'won' || AG.fin.includes(o.pipelineStageId);\n  const cambio = Math.max(Date.parse(o.lastStatusChangeAt || 0) || 0, Date.parse(o.lastStageChangeAt || 0) || 0);\n  if (fin && cambio >= desde && o.contactId) contactos.set(o.contactId, o.contact?.name || o.name || '');\n}\nconst resumen = { agencia: AG.agencia, dias, contactos: contactos.size, ejemplos: [...contactos.values()].slice(0, 15) };\nif (dry || !contactos.size) return [{ json: { tipo: 'resumen', ...resumen } }];\nconst out = [];\nfor (const cid of contactos.keys()) {\n  for (const wf of AG.seg) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n}\nreturn out;"
+      },
+      "id": "ffcda709-9671-485d-adf3-15f79bb535b7",
+      "name": "Plan Hijar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ace0eb05-a764-4674-b3ff-c14f6fe22de0",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "757355ed-10fc-42d4-96f0-a92a1c289beb",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "752b451a-fdc9-40b2-bba5-9bfb7c4df67d",
+      "name": "Acción Hijar",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        690,
+        1200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "81dd0c69-e822-41d3-9616-789465d9feb1",
+      "name": "Sacar de Seg Hijar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        1140
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aOLNoZxnstcTG6kV",
+          "name": "GHL - PIT - Hijar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "eec32abf-aae7-4309-930f-454de7a99da8",
+      "name": "Quitar etiquetas Hijar",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        1260
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aOLNoZxnstcTG6kV",
+          "name": "GHL - PIT - Hijar"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "paginationMode": "updateAParameterInEachRequest",
+              "parameters": {
+                "parameters": [
+                  {
+                    "type": "qs",
+                    "name": "page",
+                    "value": "={{ $pageCount + 1 }}"
+                  }
+                ]
+              },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ ($response.body.opportunities || []).length < 100 }}",
+              "limitPagesFetched": true,
+              "maxRequests": 30,
+              "requestInterval": 300
+            }
+          }
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "KZbCbxCL6PH5AVNNgLQ6"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "YYsocdzgaJlUz8QXlbtH"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        }
+      },
+      "id": "288b2d46-dc3b-4edf-811e-7c4e02d5ffd7",
+      "name": "Oportunidades Saltillo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        1500
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PYYaUr4y3fcmZ8V1",
+          "name": "GHL - PIT - Saltillo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Clientes perdidos, ganados o ya en venta/viaje (Con Anticipo, Pagado, Mañana sale, En destino, De regreso, Cliente Ganado, Cliente perdido)\n// que cambiaron en las últimas 48 h: se sacan de todas las automatizaciones Seg_* de GHL y se les quitan las etiquetas seg_*.\n// (Las automatizaciones Seg_* no tienen salida cuando la vendedora marca perdido/vendido y seguían mandando mensajes.)\nconst AG = {\"agencia\": \"saltillo\", \"fin\": [\"7ff7799c-0ead-49f9-8df2-dc9497404644\", \"cb43be01-ce62-432d-8ee0-89e3b3981d78\", \"a1db5d71-731b-4e68-b38a-2d043afa5a8c\", \"25891ecd-988d-4eab-8396-67b934b2c9af\", \"c36e6bb8-10a7-4899-b86e-6f59286406f4\", \"5e3f895c-5782-4896-9ec0-c1a45b390dbe\", \"a7ae118c-9909-421e-90dc-d742efbbd341\"], \"seg\": [\"eea7f756-b404-411d-9570-3a8ea08c2e4c\", \"9b81f827-afde-4fa3-817b-777c3cbe096b\", \"28e3518a-6c30-4ecf-b316-5f008ad4d1e7\", \"eb0aba0c-c6e9-48b2-aaa5-28edc26c8547\", \"d693f436-6b92-41f1-a8f0-3df0315786aa\"]};\nlet dias = 2, dry = false;\ntry { const q = $('Revisar (webhook)').first().json.query || {}; dias = Number(q.dias) || 2; dry = String(q.dry || '') === '1'; } catch (e) {}\nconst desde = Date.now() - dias * 864e5;\nconst contactos = new Map();\nfor (const o of $('Oportunidades Saltillo').all().flatMap(i => i.json.opportunities || [])) {\n  const fin = o.status === 'lost' || o.status === 'won' || AG.fin.includes(o.pipelineStageId);\n  const cambio = Math.max(Date.parse(o.lastStatusChangeAt || 0) || 0, Date.parse(o.lastStageChangeAt || 0) || 0);\n  if (fin && cambio >= desde && o.contactId) contactos.set(o.contactId, o.contact?.name || o.name || '');\n}\nconst resumen = { agencia: AG.agencia, dias, contactos: contactos.size, ejemplos: [...contactos.values()].slice(0, 15) };\nif (dry || !contactos.size) return [{ json: { tipo: 'resumen', ...resumen } }];\nconst out = [];\nfor (const cid of contactos.keys()) {\n  for (const wf of AG.seg) out.push({ json: { tipo: 'sacar', contactId: cid, wf } });\n  out.push({ json: { tipo: 'tags', contactId: cid, body: { tags: ['seg_entrante', 'seg_explorando', 'seg_cotizacion', 'seg_manual'] } } });\n}\nreturn out;"
+      },
+      "id": "306308d7-ab2b-49af-a1d6-1116043fad8e",
+      "name": "Plan Saltillo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        470,
+        1500
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "5d7b5238-578f-481a-8947-162ff4f117a2",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "sacar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sacar"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "8a4a84b9-fc31-44f9-aef9-50b66fc73d4b",
+                    "leftValue": "={{ $json.tipo }}",
+                    "rightValue": "tags",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "tags"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4774fa91-7e21-4e4f-b47a-e5d77d66e933",
+      "name": "Acción Saltillo",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        690,
+        1500
+      ]
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/workflow/{{ $json.wf }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "a1cdebd1-8aa1-4d93-b21d-3240f62ce12a",
+      "name": "Sacar de Seg Saltillo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        1440
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PYYaUr4y3fcmZ8V1",
+          "name": "GHL - PIT - Saltillo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://services.leadconnectorhq.com/contacts/{{ $json.contactId }}/tags",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "id": "02265875-45d1-498c-aef4-adc89da00399",
+      "name": "Quitar etiquetas Saltillo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        910,
+        1560
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "PYYaUr4y3fcmZ8V1",
+          "name": "GHL - PIT - Saltillo"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "Oportunidades Independencia": {
+      "main": [
+        [
+          {
+            "node": "Plan Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Independencia": {
+      "main": [
+        [
+          {
+            "node": "Acción Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Independencia": {
+      "main": [
+        [
+          {
+            "node": "Sacar de Seg Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Independencia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oportunidades Centro": {
+      "main": [
+        [
+          {
+            "node": "Plan Centro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Centro": {
+      "main": [
+        [
+          {
+            "node": "Acción Centro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Centro": {
+      "main": [
+        [
+          {
+            "node": "Sacar de Seg Centro",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Centro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oportunidades Periodismo": {
+      "main": [
+        [
+          {
+            "node": "Plan Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Periodismo": {
+      "main": [
+        [
+          {
+            "node": "Acción Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Periodismo": {
+      "main": [
+        [
+          {
+            "node": "Sacar de Seg Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Periodismo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oportunidades Matriz": {
+      "main": [
+        [
+          {
+            "node": "Plan Matriz",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Matriz": {
+      "main": [
+        [
+          {
+            "node": "Acción Matriz",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Matriz": {
+      "main": [
+        [
+          {
+            "node": "Sacar de Seg Matriz",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Matriz",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oportunidades Hijar": {
+      "main": [
+        [
+          {
+            "node": "Plan Hijar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Hijar": {
+      "main": [
+        [
+          {
+            "node": "Acción Hijar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Hijar": {
+      "main": [
+        [
+          {
+            "node": "Sacar de Seg Hijar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Hijar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oportunidades Saltillo": {
+      "main": [
+        [
+          {
+            "node": "Plan Saltillo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Saltillo": {
+      "main": [
+        [
+          {
+            "node": "Acción Saltillo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acción Saltillo": {
+      "main": [
+        [
+          {
+            "node": "Sacar de Seg Saltillo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quitar etiquetas Saltillo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada hora": {
+      "main": [
+        [
+          {
+            "node": "Oportunidades Independencia",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Centro",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Periodismo",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Matriz",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Hijar",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Saltillo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revisar (webhook)": {
+      "main": [
+        [
+          {
+            "node": "Oportunidades Independencia",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Centro",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Periodismo",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Matriz",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Hijar",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Oportunidades Saltillo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Mexico_City",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  }
+}
